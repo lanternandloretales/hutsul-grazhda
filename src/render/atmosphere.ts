@@ -1,14 +1,15 @@
-import { CanvasSource, Container, Rectangle, Sprite, Texture } from 'pixi.js'
+import { CanvasSource, Container, Rectangle, RenderTexture, Sprite, Texture, type Renderer } from 'pixi.js'
 import type { Weather } from '../core/weather'
 import type { Point } from '../world/map'
 import { generator } from './terrain'
 
-type Light = readonly [hour: number, color: number, alpha: number, lamp: number]
+type Light = readonly [hour: number, color: number, night: number, lamp: number]
 const lights: readonly Light[] = [
-  [0, 0x102044, .52, 1], [4.5, 0x112142, .50, 1], [7, 0xf6cb83, .20, .08],
-  [9.5, 0xffeed1, 0, 0], [16.5, 0xffeed1, 0, 0], [19, 0xce7137, .25, .82],
-  [21.5, 0x14244e, .50, 1], [24, 0x102044, .52, 1],
+  [0, 0x293c77, 1, 1], [4.5, 0x324481, .95, 1], [7, 0xf3d3a0, .12, .24],
+  [9.5, 0xfffaed, 0, .07], [16.5, 0xfffaed, 0, .07], [19, 0xe7a465, .22, .66],
+  [21.5, 0x354885, .90, 1], [24, 0x293c77, 1, 1],
 ]
+const weatherLight: Record<Weather, number> = { clear: 0xffffff, wind: 0xf6f5ff, rain: 0x9fb5d2, snow: 0xc2d1ec, fog: 0xb8c5c4 }
 
 function mixColor(a: number, b: number, amount: number) {
   const channel = (shift: number) => Math.round((a >> shift & 255) * (1 - amount) + (b >> shift & 255) * amount)
@@ -59,8 +60,21 @@ function stampAtlas() {
   return { glow: frame(0), rain: frame(1), snow: frame(2), leaf: frame(3) }
 }
 
-interface Lamp { point: Point; scale: number }
-interface HouseLight { windows: Lamp[]; chimney: Lamp }
+function vignetteTexture() {
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = 128
+  const ctx = canvas.getContext('2d')!
+  const edge = ctx.createRadialGradient(64, 64, 30, 64, 64, 81)
+  edge.addColorStop(0, '#ffffff')
+  edge.addColorStop(.55, '#daddeb')
+  edge.addColorStop(1, '#535f86')
+  ctx.fillStyle = edge
+  ctx.fillRect(0, 0, 128, 128)
+  return new Texture({ source: new CanvasSource({ resource: canvas }) })
+}
+
+export interface Lamp { point: Point; scale: number; strength?: number }
+interface HouseLight { windows: Lamp[]; chimney?: Lamp }
 interface Particle { sprite: Sprite; x: number; y: number; seed: number }
 const wrap = (value: number) => value - Math.floor(value)
 
@@ -68,51 +82,68 @@ export class Atmosphere {
   readonly back = new Container({ eventMode: 'none' })
   readonly root = new Container({ eventMode: 'none' })
   private front = new Container()
-  private lamps = new Container()
-  private shade = new Sprite(Texture.WHITE)
-  private haze = new Sprite(Texture.WHITE)
+  private fixtures = new Container()
+  private illumination = new Container()
+  private rays = new Container()
+  private lightMap = RenderTexture.create({ width: 2, height: 2, resolution: .5, dynamic: true })
+  private size = { width: 0, height: 0 }
+  private shading = new Sprite({ texture: this.lightMap, blendMode: 'multiply' })
+  private sky = new Sprite(Texture.WHITE)
+  private weather = new Sprite({ texture: Texture.WHITE, blendMode: 'multiply' })
+  private vignette = new Sprite({ texture: vignetteTexture(), blendMode: 'multiply' })
   private atlas = stampAtlas()
   private random = generator(1839)
   private rain = this.pool(this.front, this.atlas.rain, 54)
   private distantSnow = this.pool(this.back, this.atlas.snow, 28)
   private nearSnow = this.pool(this.front, this.atlas.snow, 22)
   private leaves = this.pool(this.front, this.atlas.leaf, 10)
-  private fire = this.stamp(this.lamps, this.atlas.glow, 0xffa64d)
-  private torch = this.stamp(this.lamps, this.atlas.glow, 0xffba67)
-  private windows = [this.stamp(this.lamps, this.atlas.glow, 0xffb458), this.stamp(this.lamps, this.atlas.glow, 0xffb458)]
-  private smoke = this.pool(this.lamps, this.atlas.glow, 7)
+  private glow = Array.from({ length: 6 }, () => ({
+    light: this.stamp(this.rays, this.atlas.glow, 0xffffc0),
+    ember: this.stamp(this.fixtures, this.atlas.glow, 0xffb15c),
+  }))
+  private smoke = this.pool(this.fixtures, this.atlas.glow, 7)
 
   constructor() {
-    this.root.addChild(this.shade, this.haze, this.lamps, this.front)
+    this.illumination.addChild(this.sky, this.weather, this.vignette, this.rays)
+    this.root.addChild(this.shading, this.fixtures, this.front)
+    for (const { light, ember } of this.glow) light.blendMode = ember.blendMode = 'add'
   }
 
-  render(time: number, hour: number, weather: Weather, width: number, height: number, offset: Point, scale: number,
-    fire?: Lamp, house?: HouseLight, torch?: Lamp) {
+  render(renderer: Renderer, time: number, hour: number, weather: Weather, width: number, height: number, offset: Point,
+    scale: number, fire: Lamp | undefined, house: HouseLight | undefined, torch: Lamp | undefined, stations: (Lamp | undefined)[]) {
+    if (width < 2 || height < 2) return
     const end = lights.findIndex(([time]) => time > hour)
-    const [from, color, opacity, lamp] = lights[end - 1]
-    const [to, nextColor, nextOpacity, nextLamp] = lights[end]
+    const [from, color, night, lamp] = lights[end - 1]
+    const [to, nextColor, nextNight, nextLamp] = lights[end]
     const progress = (hour - from) / (to - from)
     const strength = lamp + (nextLamp - lamp) * progress
-    this.shade.tint = mixColor(color, nextColor, progress)
-    this.shade.alpha = opacity + (nextOpacity - opacity) * progress
-    this.shade.setSize(width, height)
-    this.haze.tint = weather === 'fog' ? 0xc3c7b6 : 0x405565
-    this.haze.alpha = weather === 'fog' ? .18 : weather === 'rain' ? .13 : weather === 'snow' ? .045 : 0
-    this.haze.setSize(width, height)
+    this.sky.tint = mixColor(color, nextColor, progress)
+    this.weather.tint = weatherLight[weather]
+    this.weather.visible = weather !== 'clear'
+    this.vignette.alpha = .12 + (night + (nextNight - night) * progress) * .78
+    if (this.size.width !== width || this.size.height !== height) {
+      this.size = { width, height }
+      this.lightMap.resize(Math.ceil(width / 2) * 2, Math.ceil(height / 2) * 2)
+      for (const layer of [this.sky, this.weather, this.vignette, this.shading]) layer.setSize(width, height)
+    }
     this.back.position.set(-offset.x / scale, -offset.y / scale)
     this.back.scale.set(1 / scale)
-    this.lamps.position.copyFrom(offset)
-    this.lamps.scale.set(scale)
-
-    const flicker = .91 + Math.sin(time * 11) * .055 + Math.sin(time * 17) * .035
-    this.light(this.fire, fire, 160, 94, strength * flicker * .62)
-    this.light(this.torch, torch, 53, 48, strength * flicker * .65)
-    for (const [index, window] of this.windows.entries()) {
-      this.light(window, house?.windows[index], 27, 21, strength * (.68 + .15 * Math.sin(time * 5 + index)))
+    for (const layer of [this.rays, this.fixtures]) {
+      layer.position.copyFrom(offset)
+      layer.scale.set(scale)
     }
+    const lamps = [fire, torch, house?.windows[0], house?.windows[1], ...stations]
+    const diameters = [215, 87, 114, 114, 142, 126]
+    for (const [index, { light, ember }] of this.glow.entries()) {
+      const flicker = .90 + Math.sin(time * 9 + index) * .06 + Math.sin(time * 17) * .035
+      const size = diameters[index]
+      this.light(light, lamps[index], size, size * .66, strength * flicker * .73)
+      this.light(ember, lamps[index], size * .37, size * .31, strength * flicker * .27)
+    }
+    renderer.render({ container: this.illumination, target: this.lightMap, clear: true })
     for (const [index, { sprite, seed }] of this.smoke.entries()) {
-      sprite.visible = !!house
-      if (!house) continue
+      sprite.visible = !!house?.chimney
+      if (!house?.chimney) continue
       const { point, scale } = house.chimney
       const age = wrap(time * .31 + index / this.smoke.length)
       const drift = weather === 'wind' ? 28 : 13
@@ -145,7 +176,7 @@ export class Atmosphere {
     if (!sprite.visible || !lamp) return
     sprite.position.copyFrom(lamp.point)
     sprite.setSize(width * lamp.scale, height * lamp.scale)
-    sprite.alpha = opacity
+    sprite.alpha = opacity * (lamp.strength ?? 1)
   }
 
   private snow(pool: Particle[], time: number, width: number, height: number, active: boolean, count: number, near: boolean) {

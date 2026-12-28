@@ -77,7 +77,7 @@ export function travelers(state: GameState): { id: Traveler; name: string }[] {
   const party: { id: Traveler; name: string }[] = [{ id: 'hero', name: state.hero.name }]
   if (state.family.spouse) party.push({ id: 'spouse', name: state.family.spouse })
   state.family.children.forEach((child, index) => {
-    if (state.hours - child.bornAt >= 12 * 365 * 24) party.push({ id: index, name: child.name })
+    if (index !== state.dynasty.currentHeir && state.hours - child.bornAt >= 12 * 365 * 24) party.push({ id: index, name: child.name })
   })
   return party
 }

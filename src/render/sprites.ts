@@ -9,6 +9,19 @@ export class SpriteLibrary {
   private readonly images = new Map<SpriteKey, Promise<string | undefined>>()
   private readonly queue: { key: SpriteKey; priority: boolean; resolve: (texture: Texture | undefined) => void }[] = []
   private loading = 0
+  private offline?: Promise<Cache | undefined>
+
+  constructor() {
+    window.addEventListener('online', () => {
+      const pending = [...this.requests].filter(([key]) => !this.textures.has(key))
+      void Promise.all(pending.map(async ([key, request]) => {
+        if (!await request) {
+          this.requests.delete(key)
+          this.images.delete(key)
+        }
+      })).then(() => this.paint(document))
+    })
+  }
 
   get(key: SpriteKey, priority = false) {
     const texture = this.textures.get(key)
@@ -21,7 +34,7 @@ export class SpriteLibrary {
   }
 
   show(element: HTMLImageElement, key: SpriteKey) {
-    if (element.dataset.art === key && element.dataset.loadingArt === key) return
+    if (element.dataset.art === key && element.dataset.loadingArt === key && this.images.has(key)) return
     element.dataset.art = element.dataset.loadingArt = key
     let image = this.images.get(key)
     if (!image) {
@@ -70,15 +83,47 @@ export class SpriteLibrary {
 
   private async load(key: SpriteKey) {
     const path = `./assets/${spritePaths[key]}`
+    const cache = await this.cache()
+    const spriteUrl = new URL(path, document.baseURI)
+    const cached = await cache?.match(spriteUrl.href).catch(() => undefined)
+    if (cached) {
+      try {
+        const image = await createImageBitmap(await cached.blob())
+        const canvas = document.createElement('canvas')
+        canvas.width = image.width
+        canvas.height = image.height
+        canvas.getContext('2d')!.drawImage(image, 0, 0)
+        image.close()
+        const texture = new Texture({ source: new CanvasSource({ resource: canvas, autoGenerateMipmaps: true }) })
+        this.textures.set(key, texture)
+        return texture
+      } catch {
+        void cache?.delete(spriteUrl.href).catch(() => {})
+      }
+    }
     try {
       const original = await Assets.load<Texture>(path)
       const sprite = prepareSprite(original, key.startsWith('interior_shell') ? 1440 : 512)
       this.textures.set(key, sprite)
       await Assets.unload(path)
+      if (cache) {
+        const canvas = sprite.source.resource as HTMLCanvasElement
+        canvas.toBlob(blob => {
+          if (blob?.type === 'image/webp') {
+            void cache.put(spriteUrl.href, new Response(blob, { headers: { 'Content-Type': blob.type } })).catch(() => {})
+          }
+        }, 'image/webp', .95)
+      }
       return sprite
     } catch (error) {
-      console.error(`Не вдалося завантажити спрайт: ${path}`, error)
+      if (navigator.onLine) console.error(`Не вдалося завантажити спрайт: ${path}`, error)
     }
+  }
+
+  private cache() {
+    if (!import.meta.env.PROD || !('caches' in window)) return
+    this.offline ??= caches.open(`grazhda-sprites-v1:${new URL('./', document.baseURI).pathname}`).catch(() => undefined)
+    return this.offline
   }
 }
 

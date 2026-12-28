@@ -1,4 +1,4 @@
-import { Assets, Container, Graphics, Sprite, Text, type Texture } from 'pixi.js'
+import { Assets, ColorMatrixFilter, Container, Graphics, Sprite, Text, type Texture } from 'pixi.js'
 import type { Season } from '../core/calendar'
 import { boulders, bridgeRow, buildingSites, forest as forestPoint, home, mapSize, meadow as meadowPoint, mushrooms, orchard, project, riverX, trees, plots, bushes, tent, fire, distance, yardPropSlots, type Point } from '../world/map'
 import { pine, poly, rock, shadow } from './art'
@@ -8,7 +8,11 @@ export async function loadSlope(season: Season) {
   const path = `./assets/${terrainPaths[season]}`
   const url = new URL(path, document.baseURI)
   try {
-    return await Assets.load<Texture>(path)
+    const texture = await Assets.load<Texture>(path)
+    texture.source.autoGenerateMipmaps = true
+    texture.source.scaleMode = 'linear'
+    texture.source.updateMipmaps()
+    return texture
   } catch (error) {
     console.error(`Не вдалося завантажити карту: ${url.href}`, error)
     const response = await fetch(url, { method: 'HEAD' }).catch(() => undefined)
@@ -24,6 +28,8 @@ export class SeasonalSlope {
   private ready = new Map<Season, Texture>()
   private warming = new Set<Season>()
   private fade = 1
+  private grade = new ColorMatrixFilter({ resolution: 'inherit' })
+  private contrast = -1
 
   constructor(ground: Container, private size: { width: number; height: number }, public season: Season, texture: Texture,
     private prepareTrees: (season: Season) => Promise<unknown>) {
@@ -33,9 +39,16 @@ export class SeasonalSlope {
     this.incoming = new Sprite(texture)
     this.incoming.visible = false
     ground.addChild(this.base, this.incoming)
+    ground.filters = [this.grade]
   }
 
-  update(requested: Season, dt: number) {
+  update(requested: Season, dt: number, contrast: number) {
+    if (contrast !== this.contrast) {
+      this.contrast = contrast
+      this.grade.contrast(contrast, false)
+      this.grade.saturate(contrast * .75, true)
+      this.grade.brightness(1 - contrast * .12, true)
+    }
     if (requested !== this.requested) {
       this.requested = requested
       if (!this.warming.has(requested) && !this.ready.has(requested)) {

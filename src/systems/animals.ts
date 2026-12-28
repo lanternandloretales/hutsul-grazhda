@@ -38,17 +38,23 @@ export const isNight = (hours: number) => hours % 24 < 6 || hours % 24 >= 20
 export const gateOpen = (state: GameState) => state.buildings.gate > 0 && (state.gateOverride ?? !isNight(state.hours))
 
 export function wolfRisk(state: GameState) {
-  const gateProtection = state.buildings.gate > 0 && !gateOpen(state) ? .5 : 1
-  const dogProtection = state.livestock.buyDog === undefined ? 1 : .4
-  const catProtection = state.livestock.adoptCat === undefined ? 1 : .85
-  return .32 * gateProtection * dogProtection * catProtection
+  return .18 * yardProtection(state)
 }
 
-export function nightVisit(state: GameState) {
+export function yardProtection(state: GameState) {
+  const damage = state.survival.damage.gate ?? 0
+  const fenceLevel = Math.max(0, Math.max(state.buildings.gate, state.plots.cabin.stage === 'fortress' ? 2 : 0) - damage)
+  const fenceProtection = 1 - fenceLevel * (gateOpen(state) ? .08 : .20)
+  const dogProtection = state.livestock.buyDog === undefined ? 1 : .4
+  const catProtection = state.livestock.adoptCat === undefined ? 1 : .85
+  return fenceProtection * dogProtection * catProtection
+}
+
+export function nightVisit(state: GameState, bear = false) {
   const prey = livestockActions.filter(key => key !== 'buyDog' && key !== 'adoptCat' && state.livestock[key] !== undefined)
   const day = Math.floor(state.hours / 24)
-  const roll = (Math.imul(day + 1841, 2654435761) >>> 0) / 2 ** 32
-  if (!prey.length || roll >= wolfRisk(state)) return
+  const roll = (Math.imul(day + (bear ? 1738 : 1841), 2654435761) >>> 0) / 2 ** 32
+  if (!prey.length || roll >= (bear ? .62 * yardProtection(state) : wolfRisk(state))) return
   const lost = prey[day % prey.length]
   delete state.livestock[lost]
   return lost

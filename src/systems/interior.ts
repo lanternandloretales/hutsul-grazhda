@@ -104,10 +104,14 @@ export function hasGear(state: GameState) {
 
 export function showCradle(state: GameState) {
   const child = state.family.children.at(-1)
-  return state.furnishings.cradle > 0 && (!child || state.hours < child.bornAt + 365 * 24)
+  return state.furnishings.cradle > 0 && (!child || state.dynasty.children.at(-1)?.generation !== state.dynasty.generation ||
+    state.hours < child.bornAt + 365 * 24)
 }
 
 export function activeWeaving(state: GameState) {
   const job = state.hero.queue[0]
-  return (job?.action === 'weave' || job?.action === 'weaveRug') && job.progress > 0
+  return ((job?.action === 'weave' || job?.action === 'weaveRug') && job.progress > 0) ||
+    state.dynasty.spouse.job?.action === 'weave' ||
+    state.dynasty.children.some(child => child.hand.job?.action === 'weave') ||
+    state.dynasty.workers.some(worker => worker.hand.job?.action === 'weave')
 }

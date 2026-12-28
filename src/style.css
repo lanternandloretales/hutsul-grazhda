@@ -70,7 +70,8 @@ button:focus-visible { outline: 2px solid #e1ab64; outline-offset: -3px; }
 .clock { display: flex; gap: 6px; align-items: center; white-space: nowrap; }
 .clock span { color: var(--gold); font-size: 17px; }
 .clock strong { font-variant-numeric: tabular-nums; }
-.speeds, .holdings { display: flex; align-items: center; }
+.speeds, .holdings, .hud-controls { display: flex; align-items: center; }
+.hud-controls { gap: 3px; }
 .speeds { gap: 2px; }
 .speeds button, .settings-toggle, .menus button, .cancel-job, .queue-count {
   background: #31251d72;
@@ -78,7 +79,7 @@ button:focus-visible { outline: 2px solid #e1ab64; outline-offset: -3px; }
   border-radius: 5px;
 }
 .speeds button, .settings-toggle { min-width: 34px; height: 34px; font-weight: 600; }
-.speeds button[aria-pressed="true"], .settings-toggle[aria-expanded="true"], .menus button[aria-expanded="true"] {
+.speeds button[aria-pressed="true"], .settings-toggle[aria-expanded="true"], .settings-toggle[aria-pressed="true"], .menus button[aria-expanded="true"] {
   background: #d2a46b;
   border-color: #f0c68d;
   color: #38281d;
@@ -125,6 +126,29 @@ button:focus-visible { outline: 2px solid #e1ab64; outline-offset: -3px; }
 .yard-tools { position: absolute; z-index: 2; top: calc(var(--top) + 114px); left: calc(var(--left) + var(--hud-gutter)); display: flex; gap: 5px; }
 .yard-tools button { min-height: 44px; padding-inline: 9px; color: #f3dfb8; font-size: 12px; }
 .yard-tools button[aria-pressed="true"] { color: #302215; background: #d2a46b; }
+.goal {
+  position: absolute;
+  z-index: 2;
+  left: calc(var(--left) + var(--hud-gutter));
+  top: calc(var(--top) + 114px);
+  display: flex;
+  align-items: center;
+  max-width: min(430px, 55vw);
+  gap: 8px;
+  padding: 0 8px 0 0;
+  font-size: 12px;
+}
+.goal button {
+  flex-shrink: 0;
+  min-height: 44px;
+  padding-inline: 8px;
+  color: var(--gold);
+  background: #31251d72;
+  border: 0;
+  border-radius: inherit;
+}
+.goal:has([data-goal][hidden]) { padding-right: 0; }
+#app:has(.yard-tools button:not([hidden])) .goal { transform: translateY(48px); }
 .field-tools, .yard-tools, .lower, .field-status { pointer-events: none; }
 .field-tools button, .yard-tools button, .work-panel, .hud-top, .hud-bottom { pointer-events: auto; }
 .lower { position: absolute; right: var(--right); left: var(--left); bottom: var(--bottom); z-index: 3; }
@@ -219,6 +243,26 @@ button:focus-visible { outline: 2px solid #e1ab64; outline-offset: -3px; }
 .calendar-list li { display: grid; gap: 2px; padding: 6px 0; border-bottom: 1px solid #a7805555; }
 .calendar-list time { font-size: 11px; color: #684b33; }
 .panel-actions > button, .dialog-choices > button { text-align: left; }
+.light-controls { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
+.light-controls button[aria-pressed="true"] { background: #d2a46b; }
+.atmosphere-settings input[type="range"] { width: 100%; min-width: 0; height: 44px; accent-color: #8a4d32; }
+.atmosphere-settings output { font-variant-numeric: tabular-nums; }
+.chronicle-book { background: #eed5a566; border: 1px solid #b68c55; border-radius: 4px; padding: 0 12px; }
+.chronicle-book ol { padding-left: 0; list-style: none; margin: 0; }
+.chronicle-book li { border-bottom: 1px solid #a780555e; padding: 9px 0; }
+.chronicle-book li:last-child { border: 0; }
+.chronicle-book time { font-size: 12px; color: #654527; }
+.chronicle-book p { margin: 2px 0 0; font-family: Georgia, serif; }
+.duty-list { display: grid; gap: 5px; padding-left: 1.4em; }
+.duty-list li { padding-block: 3px; border-bottom: 1px solid #a780555e; }
+.duty-list strong { display: block; margin-bottom: 3px; }
+.family-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.descendant { border-top: 1px solid #a780555e; padding-block: 8px; }
+.hire-card { border-top: 1px solid #a780555e; margin-top: 6px; padding-block: 7px; }
+.hire-card h4, .hire-card p { margin: 0 0 6px; }
+.hire-card label { display: block; margin-bottom: 5px; }
+.hire-card select { max-width: 100%; min-height: 44px; }
+.winter-warning { display: block; margin-top: 5px; color: #8c3327; }
 .panel-actions small, .dialog-choices small, .slot small { display: block; color: #694e36; font-size: 11px; margin-top: 1px; }
 .inventory-grid, .wallet, .market-grid, .bride-cards { display: grid; gap: 6px; margin-block: 8px; }
 .inventory-grid, .wallet, .bride-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -310,8 +354,11 @@ img[data-art]:not([src]) { visibility: hidden; }
 @media (max-width: 1100px) {
   .holdings .timber .stat-label { display: inline; }
 }
-@media (min-width: 611px) and (max-width: 710px) {
-  .holdings .timber .stat-label { display: none; }
+@media (max-width: 1100px) {
+  .hud-top { gap: 9px; }
+  .game-title { font-size: 16px; gap: 6px; }
+  .holdings { gap: 8px; }
+  .holding-icon { width: 19px; height: 19px; }
 }
 @media (max-width: 900px), (max-height: 520px) {
   :root {
@@ -335,6 +382,7 @@ img[data-art]:not([src]) { visibility: hidden; }
   .name-form summary { display: flex; align-items: center; min-height: 44px; }
   .field-tools, .field-caption { top: calc(var(--top) + 57px); }
   .yard-tools { top: calc(var(--top) + 88px); }
+  .goal { top: calc(var(--top) + 88px); }
   .field-caption { font-size: 12px; padding: 4px 6px; }
   .hud-bottom { min-height: 60px; padding: 4px; gap: 4px; }
   .hero-card { flex-basis: 175px; }
@@ -361,20 +409,21 @@ img[data-art]:not([src]) { visibility: hidden; }
   .work-panel { top: calc(var(--top) + 57px); max-height: calc(100% - var(--top) - var(--bottom) - 123px); }
   .panel-heading h2 { font-size: 19px; }
 }
-@media (max-width: 750px) {
+@media (max-width: 900px), (pointer: coarse) and (max-width: 1100px) {
   .game-title { display: none; }
   .chronicle { border: 0; padding-left: 0; }
 }
-@media (max-width: 610px) {
-  .hud-top { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 4px; }
+@media (max-width: 720px) {
+  .hud-top { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) auto; gap: 2px 4px; }
   .chronicle { grid-area: 1 / 1; align-self: start; padding-top: 4px; }
   .clock { grid-area: 1 / 1; align-self: end; justify-self: end; padding-bottom: 6px; }
   .clock span { display: none; }
-  .speeds { grid-area: 1 / 2; }
-  .settings-toggle { grid-area: 2 / 2; justify-self: end; }
-  .holdings { grid-area: 2 / 1 / 3 / 3; justify-content: space-between; padding-right: 48px; }
+  .speeds { grid-area: 1 / 2 / 2 / 4; justify-self: end; }
+  .hud-controls { grid-area: 2 / 3; }
+  .holdings { grid-area: 2 / 1 / 3 / 3; justify-content: space-between; }
   .field-tools, .field-caption, .work-panel { top: calc(var(--top) + 102px); }
   .yard-tools { top: calc(var(--top) + 136px); }
+  .goal { top: calc(var(--top) + 136px); }
   .work-panel { max-height: calc(100% - var(--top) - var(--bottom) - 168px); }
 }
 @media (max-width: 365px) {
@@ -392,6 +441,7 @@ img[data-art]:not([src]) { visibility: hidden; }
 @media (max-width: 345px) {
   .menus { justify-content: flex-start; overflow-x: auto; }
   .menus button { flex: 1 0 44px; }
+  .holdings .holding:has([data-logs]) { display: none; }
 }
 @media (pointer: coarse) {
   #app button { min-height: 44px; min-width: 44px; }

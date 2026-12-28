@@ -1,8 +1,10 @@
 import './style.css'
+import { GameAudio } from './core/audio'
 import { seasonAt } from './core/calendar'
 import { createLoop, order } from './core/game'
 import { decode, load, save, saveTitle } from './core/saves'
 import { newGame, type GameState } from './core/state'
+import { dayPartHours, weatherAt } from './core/weather'
 import { Scene } from './render/scene'
 import { SpriteLibrary } from './render/sprites'
 import { actions, sitePosition } from './systems/actions'
@@ -13,6 +15,7 @@ import { away, barter, buyAnimal, departForFair, inviteMerchant, openMarket, tra
 import { answerElder, debugElderVisit } from './systems/elder'
 import { answerEvent, previewFeast } from './systems/community'
 import { answerGuest } from './systems/visitor'
+import { succeed } from './systems/dynasty'
 import { Hud } from './ui/hud'
 import { defaultYardSlots, forest, home, isYardProp, meadow, type Point, type YardProp } from './world/map'
 
@@ -43,7 +46,12 @@ async function start(root: HTMLElement) {
   let storageWarning = false
   let scene: Scene | undefined
   const library = new SpriteLibrary()
-  const loop = createLoop(message => hud.notify(message))
+  const audio = new GameAudio()
+  const loop = createLoop(message => hud.notify(message), action => {
+    if (action === 'chop') audio.play('fall')
+  })
+  root.addEventListener('pointerdown', () => audio.unlock(), { passive: true })
+  root.addEventListener('keydown', () => audio.unlock())
   let indoors = false
   let swapping = false
   let selectedProp: YardProp | undefined
@@ -130,6 +138,7 @@ async function start(root: HTMLElement) {
       if (isInteriorTarget(id) && !interiorTargetAvailable(state, id)) return
       if (!indoors) interior(true)
       if (indoors) {
+        if (id === 'chest') audio.play('paper')
         hud.select()
         hud.openTarget(id)
       }
@@ -144,6 +153,7 @@ async function start(root: HTMLElement) {
       return
     }
     hud.select()
+    if (id === 'komora' || id === 'bag') audio.play('paper')
     if (fromMenu) {
       if (indoors) interior(false)
       scene?.camera.focus(sitePosition(state, id))
@@ -200,9 +210,21 @@ async function start(root: HTMLElement) {
       hud.notify('Початкові місця відновлено.')
       autosave()
     },
-    trade(source, good, deal) { changed(trade(state, source, good, deal)) },
-    barter(source, give, take, amount) { changed(barter(state, source, give, take, amount)) },
-    buyAnimal(action) { changed(buyAnimal(state, action)) },
+    trade(source, good, deal) {
+      const previous = state.money
+      changed(trade(state, source, good, deal))
+      if (state.money !== previous) audio.play('coins')
+    },
+    barter(source, give, take, amount) {
+      const previous = state.stock[give]
+      changed(barter(state, source, give, take, amount))
+      if (state.stock[give] < previous) audio.play('coins')
+    },
+    buyAnimal(action) {
+      const previous = state.money
+      changed(buyAnimal(state, action))
+      if (state.money !== previous) audio.play('coins')
+    },
     travel(traveler) {
       const originalTrip = state.market.trip
       const message = departForFair(state, traveler)
@@ -218,7 +240,7 @@ async function start(root: HTMLElement) {
     waitForFair() {
       const trip = state.market.trip
       if (!trip) return
-      loop.waitUntil(state, openMarket(state, 'fair') ? trip.returnsAt : trip.arrivesAt)
+      loop.waitUntil(state, openMarket(state, 'fair') ? trip.returnsAt : trip.arrivesAt, indoors)
       changed()
     },
     elder(choice) {
@@ -229,6 +251,7 @@ async function start(root: HTMLElement) {
     },
     community(id, key, choice) {
       if (!answerEvent(state, id, key, choice)) return
+      audio.play('feast')
       hud.dismissGuest()
       changed('Рішення збережено в календарі.')
     },
@@ -293,9 +316,20 @@ async function start(root: HTMLElement) {
     },
     wildlifeSeen: autosave,
     newGame: (name, preferred) => replace(newGame(name, preferred)),
-    familyChanged() {
-      hud.updated(state)
-      autosave()
+    familyChanged: () => changed(),
+    settings(settings) {
+      Object.assign(state.settings, settings)
+      audio.setMix(state.settings)
+      changed()
+    },
+    sound: effect => audio.play(effect),
+    succession() {
+      const message = succeed(state)
+      if (!message) return
+      loop.reset()
+      scene?.reset(state.hero.position)
+      audio.play('feast')
+      changed(message)
     },
   }, library)
 
@@ -315,9 +349,20 @@ async function start(root: HTMLElement) {
   let uiTime = 0
   view.app.ticker.add(ticker => {
     const elapsed = Math.min(ticker.elapsedMS / 1000, .25)
-    if (hasGame && !hud.dialogOpen) loop.advance(state, elapsed)
+    const generation = state.dynasty.generation
+    if (hasGame && !hud.dialogOpen) loop.advance(state, elapsed, indoors)
+    if (state.dynasty.generation !== generation) {
+      view.reset(state.hero.position)
+      audio.play('feast')
+      autosave()
+    }
     if (hasGame && hud.showWildlifeEncounter()) autosave()
     view.render(state, elapsed, hud.selected, hud.target, hud.eventOpen, loop.moving, hud.atmospherePreview)
+    const preview = hud.atmospherePreview
+    const activity = loop.activity
+    audio.update(state, indoors, preview.weather ?? weatherAt(state.hours, view.season),
+      preview.time ? dayPartHours[preview.time] : state.hours % 24, activity.walking && !indoors, activity.working,
+      !state.speed || hud.dialogOpen)
     uiTime += elapsed
     if (uiTime >= .16) {
       uiTime = 0
@@ -330,9 +375,16 @@ async function start(root: HTMLElement) {
   }, 15_000)
   window.addEventListener('pagehide', autosave)
   document.addEventListener('visibilitychange', () => {
+    audio.setMix(state.settings)
     if (document.visibilityState === 'hidden') autosave()
   })
 }
 
 const root = document.querySelector<HTMLElement>('#app')
 if (root) void start(root)
+if (import.meta.env.PROD && 'serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
+  const base = new URL(import.meta.env.BASE_URL, document.baseURI)
+  void navigator.serviceWorker.register(new URL('sw.js', base)).catch(error => {
+    console.warn('Офлайн-кеш гри недоступний.', error)
+  })
+}

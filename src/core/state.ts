@@ -1,5 +1,7 @@
 import { startingGoods, type Inventory } from '../entities/inventory'
 import type { Family, FamilyNames } from '../entities/family'
+import { newDynasty, type Dynasty } from '../entities/dynasty'
+import type { ChronicleEntry } from './chronicle'
 import { startingPerson, type Person } from '../entities/person'
 import type { LivestockAction } from '../systems/animals'
 import type { WildlifeEncounter } from '../systems/wildlife'
@@ -14,7 +16,19 @@ export type VisitPhase = 'pending' | 'arriving' | 'waiting' | 'leaving' | 'done'
 export const speeds: Speed[] = [0, 1, 2, 4]
 
 export interface GameState {
-  version: 5
+  version: 6
+  settings: { muted: boolean; volume: number; contrast: number; goalCollapsed: boolean }
+  dynasty: Dynasty
+  chronicle: ChronicleEntry[]
+  survival: {
+    damage: Partial<Record<BuildingId | 'cabin', number>>
+    spoilage: Partial<Record<keyof Inventory, number>>
+    unfed: boolean
+    toolQuality: 0 | 1 | 2 | 3
+    toolWear: number
+    forgeHours: number
+    smokeHours: number
+  }
   hours: number
   speed: Speed
   money: number
@@ -48,14 +62,19 @@ export interface GameState {
 }
 
 export function newGame(name?: string, preferred: FamilyNames = { spouse: '', daughter: [], son: [] }): GameState {
+  const hero = startingPerson(name)
   return {
-    version: 5,
+    version: 6,
+    settings: { muted: false, volume: .55, contrast: .18, goalCollapsed: false },
+    dynasty: newDynasty(),
+    chronicle: [{ at: 8, text: `${hero.name} оселився біля потічка. Тут почалася історія роду.` }],
+    survival: { damage: {}, spoilage: {}, unfed: false, toolQuality: 1, toolWear: 0, forgeHours: 0, smokeHours: 0 },
     hours: 8,
     speed: 1,
     money: 78,
     honor: 0,
     stock: { ...startingGoods },
-    hero: startingPerson(name),
+    hero,
     family: { preferred, children: [], celebrationUntil: 0 },
     community: startingCommunity(),
     elder: startingElder(),

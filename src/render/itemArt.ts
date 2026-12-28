@@ -11,6 +11,7 @@ export const itemArt = {
   eggs: 'item_eggs', milk: 'item_milk', bread: 'item_bread_banosh', smokedMeat: 'item_smoked_meat',
   wool: 'item_wool', yarn: 'item_wool_yarn', linen: 'item_linen_cloth', lizhnyk: 'item_lizhnyk', leather: 'item_sheepskin_leather',
   tiles: 'stove_lvl3_off',
+  meat: 'item_smoked_meat', boards: 'item_logs', budz: 'item_cheese_bryndza', vegetables: 'item_vegetables',
 } as const satisfies Record<Good, SpriteKey>
 
 export const currency = [

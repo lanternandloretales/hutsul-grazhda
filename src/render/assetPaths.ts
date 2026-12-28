@@ -157,6 +157,7 @@ export const spritePaths = {
   item_flint_steel: 'items/flint_steel.png',
   item_herbs: 'items/herbs.png',
   item_potatoes: 'items/potatoes.png',
+  item_vegetables: 'items/vegetables.png',
   item_rope: 'items/rope.png',
   item_seed_potatoes: 'items/seed_potatoes.png',
   item_tent_rolled: 'items/tent_rolled.png',

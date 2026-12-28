@@ -136,8 +136,14 @@ export interface CommunityState {
 }
 
 export const startingCommunity = (): CommunityState => ({ mood: 50, pending: [], decisions: {}, previewCount: 0 })
-export const eventCard = (state: GameState, id: CommunityEvent) => cards[id](state)
-export const eventTitle = (state: GameState, id: CommunityEvent) => eventCard(state, id).title
+export function eventCard(state: GameState, id: CommunityEvent, key?: string) {
+  const card = cards[id](state)
+  if (id === 'memorial' && key?.startsWith('generation-')) {
+    return { ...card, title: 'Поминки в родині', text: 'Родина збирається за столом, щоб згадати того, хто тримав господарство.' }
+  }
+  return card
+}
+export const eventTitle = (state: GameState, id: CommunityEvent, key?: string) => eventCard(state, id, key).title
 const picked = (state: GameState, id: CommunityEvent, value: string) => state.community.decisions[id]?.choice === value
 export const changeMood = (state: GameState, amount: number) =>
   state.community.mood = Math.max(0, Math.min(100, state.community.mood + amount))
@@ -169,12 +175,15 @@ export function answerEvent(state: GameState, id: CommunityEvent, key: string, a
   transfer(state.stock, option.reward ?? {})
   state.honor = Math.max(-100, state.honor + option.honor)
   changeMood(state, option.mood)
-  if (!key.startsWith('preview-')) decisions[id] = { key, choice: answer, at: state.hours }
+  if (!key.startsWith('preview-')) {
+    decisions[id] = { key, choice: answer, at: state.hours }
+    writeChronicle(state, `${eventTitle(state, id, key)} · ${option.label}.`)
+  }
   pending.splice(index, 1)
   if (seasonalFeasts.some(feast => feast === id) || id === 'wedding' || id === 'christening') {
     state.family.celebrationUntil = Math.max(state.family.celebrationUntil, state.hours + 24)
   }
-  if (id === 'memorial') {
+  if (id === 'memorial' && key === 'elder') {
     state.elder.heirloom = true
     state.furnishings.gear = 1
   }
@@ -234,3 +243,4 @@ export function previewFeast(state: GameState, id: SeasonalFeast) {
   queueEvent(state, id, key)
   return key
 }
+import { writeChronicle } from '../core/chronicle'

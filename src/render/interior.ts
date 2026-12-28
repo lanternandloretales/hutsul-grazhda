@@ -44,7 +44,7 @@ export class InteriorView {
 
   render(state: GameState, width: number, height: number, target: string | undefined, festive: boolean) {
     const compact = width <= 900 || height <= 520
-    const top = width <= 610 ? 108 : compact ? 63 : 78
+    const top = width <= 720 ? 108 : compact ? 63 : 78
     const bottom = width <= 520 ? 134 : compact ? 87 : 118
     const available = Math.max(100, height - top - bottom)
     const usableWidth = width >= 700 && target ? width - 350 : width

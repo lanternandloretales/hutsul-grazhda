@@ -1,4 +1,5 @@
 import { calendarYear, dateHours, seasonAt, settlementYear } from '../core/calendar'
+import { writeChronicle } from '../core/chronicle'
 import type { GameState } from '../core/state'
 import { weatherAt } from '../core/weather'
 import { edibleGoods, foodCount, has, transfer } from '../entities/inventory'
@@ -59,6 +60,7 @@ export function updateElder(state: GameState, notify: (message: string) => void)
       changeMood(state, 5 * (taught - elder.taughtChildren))
       state.honor += taught - elder.taughtChildren
       elder.taughtChildren = taught
+      writeChronicle(state, 'Дід передав дітям знання про гірські стежки й трави.')
       notify('Дід навчив дітей розпізнавати гірські стежки й трави.')
     }
   }
@@ -66,6 +68,7 @@ export function updateElder(state: GameState, notify: (message: string) => void)
     elder.home = 'deceased'
     delete elder.visit
     queueEvent(state, 'memorial', 'elder')
+    writeChronicle(state, 'Дід відійшов у колі родини.')
     notify('Дід тихо відійшов у колі родини. У календарі з’явилися поминки.')
   }
   if (!elder.visit) {
@@ -125,7 +128,8 @@ export function answerElder(state: GameState, id: string) {
   const option = elderCard(state, id === 'winter' || id === 'distance').choices.find(choice => choice.id === id)
   if (id === 'compromise') return false
   if (!elder.visit || !option || option.disabled) return false
-  switch (elder.visit) {
+  const visit = elder.visit
+  switch (visit) {
     case 'intro': elder.introduced = true; state.honor++; break
     case 'rain': elder.rainAdvice = true; break
     case 'cold': elder.coldAdvice = true; break
@@ -173,6 +177,11 @@ export function answerElder(state: GameState, id: string) {
       }
       break
   }
+  const titles: Record<ElderVisit, string> = {
+    intro: 'Знайомство з Дідом', rain: 'Дідова порада перед зливою', cold: 'Дідова порада перед зимою',
+    help: 'Дідова допомога', endorse: 'Дід поручився перед громадою', request: 'Дід попросив прихистку',
+  }
+  writeChronicle(state, `${titles[visit]} · ${option.label}.`)
   delete elder.visit
   return true
 }

@@ -1,6 +1,7 @@
 import { newGame, speeds, type GameState, type VisitPhase } from './state'
 import { goods, newGoods, type Good } from '../entities/inventory'
 import { brides, childKinds, type BrideId } from '../entities/family'
+import { contractKeys, dutyKeys, newDescendant, paths, wageGoods, yearHours, type ChildPath, type Hand } from '../entities/dynasty'
 import { nameLimit, needs, normalizeName, type Need, type Order } from '../entities/person'
 import { actions, sites, type ActionKey } from '../systems/actions'
 import { buildingIds, distance, entrance, fire, guestPlace, heroStart, mapSize, plots, yardProps, yardPropSlots, type PlotStage } from '../world/map'
@@ -8,8 +9,10 @@ import { calendar } from './calendar'
 import { livestockActions } from '../systems/animals'
 import { buildings, dwelling, hasInterior, hayCapacity, type DwellingPhase } from '../systems/construction'
 import { wildlifeEvents, type WildlifeEventId } from '../systems/wildlife'
-import { communityEvents } from '../systems/community'
+import { communityEvents, eventOptions, eventTitle } from '../systems/community'
 import { elderHomes, elderVisits } from '../systems/elder'
+import { perishableGoods, repairableSites } from '../systems/survival'
+import { chronicleLimit, writeChronicle } from './chronicle'
 
 export type SaveId = 'auto' | 1 | 2 | 3
 export const saveIds: SaveId[] = ['auto', 1, 2, 3]
@@ -96,11 +99,110 @@ function decodeStepFour(state: GameState, input: Record<string, unknown>) {
   }
 }
 
+function hand(value: unknown): Hand {
+  const input = record(value)
+  const result: Hand = { health: number(input.health, 0, 100), practice: number(input.practice) }
+  if (input.job !== undefined) {
+    const job = record(input.job)
+    const action = choice(job.action, Object.keys(actions) as ActionKey[])
+    result.job = {
+      action, duty: choice(job.duty, dutyKeys),
+      target: choice(job.target, Object.keys(sites).filter(id => id !== 'guest')),
+      progress: number(job.progress, 0, actions[action].hours),
+    }
+  }
+  return result
+}
+
+function decodeStepFive(state: GameState, input: Record<string, unknown>) {
+  const settings = record(input.settings)
+  state.settings = {
+    muted: flag(settings.muted), volume: number(settings.volume, 0, 1),
+    contrast: number(settings.contrast, 0, .4), goalCollapsed: flag(settings.goalCollapsed),
+  }
+  const dynasty = record(input.dynasty)
+  const generation = number(dynasty.generation, 1, 1001, true)
+  state.dynasty = {
+    generation, heroBornAt: number(dynasty.heroBornAt, -1e6, state.hours), heroPractice: number(dynasty.heroPractice),
+    currentHeir: dynasty.currentHeir === undefined ? undefined : number(dynasty.currentHeir, 0, state.family.children.length - 1, true),
+    heir: dynasty.heir === undefined ? undefined : number(dynasty.heir, 0, state.family.children.length - 1, true),
+    spouse: hand(dynasty.spouse),
+    priorities: list(dynasty.priorities, dutyKeys.length, true).map(duty => choice(duty, dutyKeys)),
+    urgent: dynasty.urgent === undefined ? undefined : choice(dynasty.urgent, dutyKeys),
+    children: list(dynasty.children, state.family.children.length, true).map(value => {
+      const child = record(value)
+      return {
+        generation: number(child.generation, 1, generation, true),
+        path: child.path === undefined ? undefined : choice(child.path, Object.keys(paths) as ChildPath[]),
+        partner: child.partner === undefined ? undefined : name(child.partner),
+        grown: child.grown === undefined ? undefined : flag(child.grown),
+        hand: hand(child.hand),
+      }
+    }),
+    workers: list(dynasty.workers, contractKeys.length).map(value => {
+      const worker = record(value)
+      return {
+        contract: choice(worker.contract, contractKeys), good: choice(worker.good, wageGoods),
+        payAt: number(worker.payAt), endsAt: number(worker.endsAt), hand: hand(worker.hand),
+      }
+    }),
+  }
+  if (new Set(state.dynasty.priorities).size !== dutyKeys.length ||
+    new Set(state.dynasty.workers.map(worker => worker.contract)).size !== state.dynasty.workers.length) throw invalid()
+  state.chronicle = list(input.chronicle, chronicleLimit).map(value => {
+    const entry = record(value)
+    if (typeof entry.text !== 'string' || entry.text.length < 1 || entry.text.length > 1000) throw invalid()
+    return { at: number(entry.at, 0, state.hours), text: entry.text }
+  })
+  const survival = record(input.survival)
+  const damage = record(survival.damage)
+  for (const id of repairableSites) {
+    if (damage[id] !== undefined) state.survival.damage[id] = number(damage[id], 1, 3, true)
+  }
+  const spoilage = record(survival.spoilage)
+  for (const id of perishableGoods) {
+    if (spoilage[id] !== undefined) state.survival.spoilage[id] = number(spoilage[id], 0, 1)
+  }
+  state.survival.unfed = flag(survival.unfed)
+  state.survival.toolQuality = choice(survival.toolQuality, [0, 1, 2, 3] as const)
+  state.survival.toolWear = number(survival.toolWear, 0, 24, true)
+  state.survival.forgeHours = number(survival.forgeHours, 0, 4)
+  state.survival.smokeHours = number(survival.smokeHours, 0, 3)
+}
+
+function migrateChronicle(state: GameState) {
+  state.chronicle = []
+  writeChronicle(state, `${state.hero.name} оселився біля потічка. Тут почалася історія роду.`, Math.min(state.hours, 8))
+  const stage = state.plots.cabin.stage
+  if (Object.hasOwn(dwelling, stage)) writeChronicle(state, `Збережена віха житла · ${dwelling[stage as DwellingPhase].label}.`)
+  if (state.family.spouse) writeChronicle(state, `Родина з попереднього збереження · ${state.hero.name} і ${state.family.spouse}.`)
+  if (state.elder.introduced) writeChronicle(state, 'Родина вже познайомилася з Дідом.')
+  if (state.elder.endorsed) writeChronicle(state, 'Дід поручився за господарство перед громадою.')
+  for (const child of state.family.children) {
+    const profile = newDescendant(1)
+    const adulthood = child.bornAt + 18 * yearHours
+    if (state.hours >= adulthood) {
+      profile.grown = true
+      writeChronicle(state, `${child.name} досягає повноліття.`, adulthood)
+    }
+    state.dynasty.children.push(profile)
+    writeChronicle(state, `${child.kind === 'daughter' ? 'Народилася донька' : 'Народився син'} · ${child.name}.`, child.bornAt)
+  }
+  for (const id of communityEvents) {
+    const event = state.community.decisions[id]
+    if (!event) continue
+    const option = eventOptions(state, id).find(choice => choice.id === event.choice)
+    writeChronicle(state, option ? `${eventTitle(state, id)} · ${option.label}.` : eventTitle(state, id), event.at)
+  }
+  state.chronicle.sort((a, b) => a.at - b.at)
+}
+
 export function decode(json: string): GameState {
   let input: Record<string, unknown>
   try { input = record(JSON.parse(json)) } catch { throw invalid() }
   const legacy = input.version === 1
-  const stepFour = input.version === 5
+  const stepFive = input.version === 6
+  const stepFour = stepFive || input.version === 5
   const current = stepFour || input.version === 4
   const modern = current || input.version === 3
   if (!legacy && input.version !== 2 && !modern) throw invalid()
@@ -181,7 +283,7 @@ export function decode(json: string): GameState {
     if (input.wildlifeEncounter !== undefined) {
       const encounter = record(input.wildlifeEncounter)
       const kind = choice(encounter.kind, Object.keys(wildlifeEvents) as WildlifeEventId[])
-      state.wildlifeEncounter = kind === 'wolfAttack' ? { kind, lost: choice(encounter.lost, livestockActions) } : { kind }
+      state.wildlifeEncounter = kind === 'wolfAttack' || kind === 'bearAttack' ? { kind, lost: choice(encounter.lost, livestockActions) } : { kind }
     }
     state.mushrooms = list(input.mushrooms, state.mushrooms.length, true).map(value => number(value))
     state.orchardReadyAt = input.orchardReadyAt === null ? null : number(input.orchardReadyAt)
@@ -251,6 +353,8 @@ export function decode(json: string): GameState {
       return true
     })
   }
+  if (stepFive) decodeStepFive(state, input)
+  else migrateChronicle(state)
   return state
 }
 

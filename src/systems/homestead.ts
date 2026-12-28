@@ -1,11 +1,13 @@
 import type { GameState } from '../core/state'
 import { transfer } from '../entities/inventory'
 import { seasonKey } from '../core/calendar'
+import { writeChronicle } from '../core/chronicle'
 import { actionPrice, boulderIndex, bushIndex, food, fuel, getCost, mushroomIndex, treeIndex, type ActionKey } from './actions'
 import { isLivestockAction } from './animals'
-import { buildings, dwellingPhase, hayCapacity } from './construction'
+import { buildings, dwelling, dwellingPhase, hayCapacity } from './construction'
 import { finishFurnishing, isFurnishingAction } from './interior'
 import type { BuildingId } from '../world/map'
+import { damageAt, type RepairSite } from './survival'
 
 export function stoke(state: GameState) {
   const kind = fuel(state)
@@ -27,6 +29,7 @@ export function finish(state: GameState, id: string, key: ActionKey) {
   if (plot && dwellingPhase(key)) {
     plot.stage = key
     if (key === 'fortress') state.houseLevel = 2
+    writeChronicle(state, key === 'fortress' ? 'Двір замкнули. Постала гуцульська ґражда.' : `Житло · ${dwelling[key].label}.`)
     return
   }
   if (isFurnishingAction(key)) {
@@ -93,15 +96,19 @@ export function finish(state: GameState, id: string, key: ActionKey) {
     case 'harvest':
       plot.stage = 'tilled'
       plot.readyAt = 0
-      transfer(state.stock, { potato: 9, seed: 2 })
+      transfer(state.stock, { potato: 9, seed: 2, vegetables: 2 })
       const season = seasonKey(state.hours)
       if (state.market.harvestSeason !== season) state.market.harvests = 0
       state.market.harvestSeason = season
       state.market.harvests++
       break
     case 'gatherHay': state.stock.hay = Math.min(hayCapacity, state.stock.hay + hayCapacity / 2 + steppe); break
+    case 'feedHay': state.survival.unfed = false; return 'Худобу нагодовано сіном.'
     case 'drawWater': state.stock.water += 2; break
-    case 'upgradeHouse': state.houseLevel = 2; break
+    case 'upgradeHouse':
+      state.houseLevel = 2
+      writeChronicle(state, 'Родина розбудувала хату.')
+      break
     case 'stoveWhitewash': state.stoveLevel = 2; break
     case 'stoveTileBand': state.stoveLevel = 3; break
     case 'stoveFullTile': state.stoveLevel = 4; break
@@ -139,10 +146,37 @@ export function finish(state: GameState, id: string, key: ActionKey) {
       state.produceReadyAt[key] = state.hours + 72
       break
     case 'makeCheese': state.stock.cheese += 2; break
+    case 'makeBudz': state.stock.budz += 2; break
+    case 'saltBudz': state.stock.cheese += 3; break
     case 'dryApples': state.stock.driedApples += 2; break
+    case 'butcherPig':
+      delete state.livestock.buyPig
+      state.stock.meat += 5
+      break
+    case 'smokeMeat':
+      state.stock.smokedMeat += 3
+      state.survival.smokeHours = 3
+      break
+    case 'sawBoards': state.stock.boards += 3; break
     case 'makeTools':
       state.stock.tools++
       state.furnishings.gear = 1
+      state.survival.forgeHours = 3
       break
+    case 'honeAxe':
+      state.survival.toolQuality = state.survival.toolQuality === 3 ? 3 : 2
+      state.survival.toolWear = 0
+      break
+    case 'forgeAxe':
+      state.survival.toolQuality = 3
+      state.survival.toolWear = 0
+      state.survival.forgeHours = 4
+      break
+    case 'repairSite': {
+      const remaining = damageAt(state, id) - 1
+      if (remaining > 0) state.survival.damage[id as RepairSite] = remaining
+      else delete state.survival.damage[id as RepairSite]
+      return remaining ? `Споруду підлатано. Ще потрібно ремонтів · ${remaining}.` : 'Споруду відремонтовано.'
+    }
   }
 }

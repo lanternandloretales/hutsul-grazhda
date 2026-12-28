@@ -1,14 +1,18 @@
-import { calendar, holidayAt, seasons, type Season } from '../core/calendar'
+import { calendar, holidayAt, seasonAt, seasons, type Season } from '../core/calendar'
+import type { Effect } from '../core/audio'
+import { writeChronicle } from '../core/chronicle'
 import { exportSave, saveIds, saveTitle, slotDescription, type SaveId } from '../core/saves'
 import type { GameState, Speed } from '../core/state'
 import { dayPartHours, dayParts, previewWeather, weatherAt, weatherNames, type AtmospherePreview } from '../core/weather'
 import { dialect, foodCount, goods, tableFoods, type Good } from '../entities/inventory'
 import { brides, isBride, suggestedName, type BrideId, type FamilyEvent } from '../entities/family'
+import { contractKeys, contracts, duties, dutyKeys, paths, rank, traitPair, traits, wageGoods,
+  type ChildPath, type Contract, type Duty, type Hand, type WageGood } from '../entities/dynasty'
 import { needs, type Need } from '../entities/person'
 import type { SpriteKey } from '../render/assetPaths'
 import { currency, itemArt } from '../render/itemArt'
 import type { SpriteLibrary } from '../render/sprites'
-import { elderAsset, heroAsset, spouseAsset, treeName } from '../render/variants'
+import { elderAsset, heiress, heroAsset, spouseAsset, treeName } from '../render/variants'
 import { actionPrice, actions, blocked, food, getCost, siteActions, treeIndex, type ActionKey } from '../systems/actions'
 import { gateOpen, isLivestockAction, livestockActions, livestockOffers, type LivestockAction } from '../systems/animals'
 import { buildings, buildingStage, constructionLock, dwelling, dwellingPhase, hasInterior, hasShelter, hayCapacity, stageHints } from '../systems/construction'
@@ -18,12 +22,14 @@ import { animalBlock, animalPrice, away, barterCost, fairAnimals, fairTravelHour
 import { communityEvents, eventCard, eventEffects, eventOptions, eventTitle, nextFeasts, queueEvent, seasonalFeasts,
   type CommunityEvent, type SeasonalFeast } from '../systems/community'
 import { elderCard, elderPresent } from '../systems/elder'
+import { birth, canBirth, canSucceed, childAge, choosePath, heirEligible, heroAge, hire, marryChild, prioritize, requestDuty } from '../systems/dynasty'
+import { damageAt, storageProtection, toolNames, winterWarnings } from '../systems/survival'
 import { replies, visitorName, type Reply } from '../systems/visitor'
 import { wildlifeEvents } from '../systems/wildlife'
 import { buildingIds, plots, yardProps, type BuildingId, type YardProp } from '../world/map'
 import { NameDialog } from './names'
 
-type Menu = keyof typeof menus | 'settings'
+type Menu = keyof typeof menus | 'settings' | 'household' | 'chronicle'
 type FamilyMember = 'hero' | 'spouse' | number
 const menus = {
   build: ['⌂', 'Будівництво', 'Житло, город і господарські споруди'],
@@ -49,6 +55,7 @@ function buildingStatus(state: GameState, id: BuildingId) {
   const level = state.buildings[id]
   const phase = buildings[id].phases[level - 1]
   if (!phase) return 'Місце під забудову'
+  if (damageAt(state, id)) return `Пошкоджено · ремонтів ${damageAt(state, id)}`
   if (id === 'gate') return `${phase.label} · ${gateOpen(state) ? 'Відчинено' : 'Зачинено'}`
   if (id === 'woodshed') return `Дрова · ${state.stock.wood}`
   if (id === 'haystack') return `Сіно · ${state.stock.hay} / ${hayCapacity}`
@@ -80,6 +87,26 @@ const art = (key: SpriteKey, className = 'slot-art') => `<img class="${className
 const frame = (vertical = false) => art(vertical ? 'card_frame_parchment_vertical' : 'card_frame_parchment', 'slot-frame')
 const portraitCard = (key?: SpriteKey) => `<span class="portrait-card">${frame(true)}${key ? art(key) : ''}</span>`
 const icon = (good: Good) => itemArt[good]
+const traitText = (seed: number) => traitPair(seed).map(trait => traits[trait].name).join(' · ')
+const describeHand = (hand: Hand, seed: number) =>
+  `${rank(hand.practice)} · здоров’я ${Math.floor(hand.health)}% · ${traitText(seed)}`
+
+function nextGoal(state: GameState) {
+  const warnings = winterWarnings(state, seasonAt(state.hours) === 'Осінь')
+  if (warnings.length) return warnings[0]
+  const cabin = state.plots.cabin.stage
+  if (damageAt(state, 'cabin')) return 'Полагодьте житло'
+  if (state.stock.wood + state.stock.brush === 0) return 'Зберіть хмиз або наколіть дров'
+  if (elderPresent(state) && state.elder.visit) return 'Поговоріть із Дідом біля вогнища'
+  if (cabin === 'tree' || cabin === 'stump' || cabin === 'rocks') return 'Розчистьте ділянку під житло'
+  if (cabin === 'empty' || cabin === 'kurenFrame') return 'Зведіть курінь'
+  if (!hasInterior(cabin)) return 'Підготуйте матеріали й добудуйте зрубну хату'
+  if (!state.buildings.cellar && !state.buildings.komora) return 'Облаштуйте льох або комору для припасів'
+  if (!state.family.spouse) return 'Завітайте на ярмарок і познайомтеся з нареченими'
+  if (!state.furnishings.cradle) return 'Змайструйте колиску'
+  if (cabin !== 'fortress') return 'Замкніть подвір’я ґражди'
+  return 'Запасіть дрова й сіно на зиму'
+}
 
 function wallet(state: GameState) {
   const quantities = [Math.floor(state.money / 60), Math.floor(state.money % 60), (state.money % 1) * 4]
@@ -124,6 +151,9 @@ export interface HudCallbacks {
   wildlifeSeen: () => void
   newGame: (name: string, preferred: GameState['family']['preferred']) => void
   familyChanged: () => void
+  settings: (settings: Partial<GameState['settings']>) => void
+  sound: (effect: Effect) => void
+  succession: () => void
 }
 
 export class Hud {
@@ -145,8 +175,11 @@ export class Hud {
   private barterTake?: MarketGood
   private barterAmount = 1
   private debugFeast: SeasonalFeast = 'christmas'
+  private wage = new Map<Contract, WageGood>()
   private weddingNaming = false
   private panelMarkup = ''
+  private bookTail?: GameState['chronicle'][number]
+  private bookMarkup = ''
   private lastSpeed?: Speed
   private lastQueue = ''
   private lastStatus = ''
@@ -164,7 +197,10 @@ export class Hud {
         <div class="speeds" role="group" aria-label="Швидкість часу">
           ${button('Ⅱ', 'data-speed="0" aria-label="Пауза"')}${[1, 2, 4].map(speed => button(`${speed}×`, `data-speed="${speed}" aria-label="Швидкість ${speed}×"`)).join('')}
         </div>
-        ${button('⚙', 'class="settings-toggle" data-menu="settings" aria-label="Налаштування" aria-expanded="false"')}
+        <div class="hud-controls">
+          ${button('♫', 'class="settings-toggle" data-mute aria-label="Вимкнути звук" aria-pressed="false"')}
+          ${button('⚙', 'class="settings-toggle" data-menu="settings" aria-label="Налаштування" aria-expanded="false"')}
+        </div>
         <div class="holdings">
           ${help(art('item_florins', 'holding-icon') + '<span data-money></span>', '1 ринський дорівнює 60 крейцарам. Дрібний обмін у грі враховує чверті крейцара.', 'holding money')}
           ${help('<span aria-hidden="true">✦</span><span class="stat-label">Честь</span><strong data-honor></strong>', 'Честь у горах. Відповіді в розмові з гостем змінюють вашу репутацію.', 'holding')}
@@ -175,6 +211,10 @@ export class Hud {
       </header>
       <div class="field" data-field></div>
       <div class="field-caption"><span aria-hidden="true">◇</span> <span data-location>Подвір’я біля потічка</span></div>
+      <div class="goal wood">
+        ${button('Що далі', 'data-goal-toggle aria-controls="next-goal" aria-expanded="true"')}
+        <span id="next-goal" data-goal></span>
+      </div>
       <div class="field-tools">
         ${button('Надвір', 'data-outside class="wood" hidden')}
         ${button('◎', 'data-focus="hero" class="wood" aria-label="Перемістити камеру до героя"')}
@@ -191,7 +231,7 @@ export class Hud {
           <div class="hero-card">
           <button type="button" class="character" data-hero aria-pressed="false">
             ${portraitCard('hero_daily_portrait')}
-            <span class="character-info"><strong data-hero-name></strong><small>Колишній цісарський вояк</small>
+            <span class="character-info"><strong data-hero-name></strong><small data-hero-role></small>
               <span class="needs">${(Object.keys(needs) as Need[]).map(key => `<span class="need ${needClass[key]}" data-need="${key}"><span>${needs[key]}</span><span class="track"><span></span></span></span>`).join('')}</span>
             </span>
           </button>
@@ -229,6 +269,12 @@ export class Hud {
       this.dismissWildlife()
     })
     root.addEventListener('click', event => this.onClick(event))
+    this.panel.addEventListener('input', event => {
+      const control = event.target
+      if (!(control instanceof HTMLInputElement)) return
+      if (control.dataset.setting === 'volume') this.callbacks.settings({ volume: Number(control.value) / 100 })
+      if (control.dataset.setting === 'contrast') this.callbacks.settings({ contrast: Number(control.value) / 100 })
+    })
     this.panel.addEventListener('change', event => {
       const control = event.target
       if (!(control instanceof HTMLSelectElement)) return
@@ -237,6 +283,9 @@ export class Hud {
       if (control.dataset.barter === 'take') this.barterTake = value as MarketGood
       if (control.dataset.barter === 'amount') this.barterAmount = Number(value)
       if ('debugFeast' in control.dataset && seasonalFeasts.includes(value as SeasonalFeast)) this.debugFeast = value as SeasonalFeast
+      if (contractKeys.includes(control.dataset.wage as Contract) && wageGoods.includes(value as WageGood)) {
+        this.wage.set(control.dataset.wage as Contract, value as WageGood)
+      }
       const preview = this.atmospherePreview
       if (control.dataset.preview === 'season') preview.season = seasons.find(season => season === value)
       if (control.dataset.preview === 'weather') preview.weather = previewWeather.find(weather => weather === value)
@@ -291,7 +340,17 @@ export class Hud {
     this.set('[data-logs]', String(state.stock.logs))
     this.set('[data-fuel]', String(state.stock.wood))
     this.set('[data-food]', String(foodCount(state.stock)))
+    this.set('[data-goal]', nextGoal(state))
+    this.get('[data-goal]').hidden = state.settings.goalCollapsed
+    this.get('[data-goal-toggle]').setAttribute('aria-expanded', String(!state.settings.goalCollapsed))
+    const mute = this.get('[data-mute]')
+    if (mute.getAttribute('aria-pressed') !== String(state.settings.muted)) {
+      mute.setAttribute('aria-pressed', String(state.settings.muted))
+      mute.setAttribute('aria-label', state.settings.muted ? 'Увімкнути звук' : 'Вимкнути звук')
+      mute.textContent = state.settings.muted ? '♪̸' : '♫'
+    }
     this.set('[data-hero-name]', state.hero.name)
+    this.set('[data-hero-role]', state.dynasty.generation === 1 ? 'Колишній цісарський вояк' : heiress(state) ? 'Ґаздиня' : 'Ґазда')
     this.library.show(this.get('[data-hero] .slot-art'), heroAsset(state, 'portrait', this.eventOpen, season))
     const spouse = this.get<HTMLButtonElement>('[data-spouse]')
     spouse.hidden = !state.family.spouse
@@ -329,6 +388,20 @@ export class Hud {
     }
     this.updateQueue(state)
     this.refreshPanel()
+    this.updateSettings(state)
+  }
+
+  private updateSettings(state: GameState) {
+    if (this.menu !== 'settings') return
+    for (const slider of this.panel.querySelectorAll<HTMLInputElement>('input[data-setting]')) {
+      const key = slider.dataset.setting as 'volume' | 'contrast'
+      const value = Math.round(state.settings[key] * 100)
+      if (slider.valueAsNumber !== value) slider.value = String(value)
+      this.set(`[data-setting-value="${key}"]`, `${value}%`)
+    }
+    for (const button of this.panel.querySelectorAll<HTMLButtonElement>('[data-light]')) {
+      button.setAttribute('aria-pressed', String(button.dataset.light === (this.atmospherePreview.time ?? 'auto')))
+    }
   }
 
   select() {
@@ -355,6 +428,8 @@ export class Hud {
     this.showEmpty = false
     this.barterGive = this.barterTake = undefined
     this.barterAmount = 1
+    this.wage.clear()
+    delete this.bookTail
     this.dismissGuest()
     this.names.close()
     this.closePanel()
@@ -401,12 +476,12 @@ export class Hud {
   showCommunity(id: CommunityEvent, key: string) {
     const state = this.callbacks.state()
     if (this.dialogOpen || !state.community.pending.some(entry => entry.id === id && entry.key === key)) return
-    const card = eventCard(state, id)
+    const card = eventCard(state, id, key)
     const actions = eventOptions(state, id).map(choice => button(
       `${choice.label}<small>${eventEffects(choice)}</small>`, `data-answer-event="${id}" data-event-key="${key}" data-choice="${choice.id}"`,
       choice.disabled)).join('')
     const celebration = seasonalFeasts.some(feast => feast === id) || id === 'wedding' || id === 'christening'
-    this.showStory(celebration ? 'celebration' : 'story', card.title, card.text, actions, id === 'memorial'
+    this.showStory(celebration ? 'celebration' : 'story', card.title, card.text, actions, id === 'memorial' && key === 'elder'
       ? elderAsset(this.callbacks.visualSeason(), 'portrait') : undefined)
   }
 
@@ -434,7 +509,7 @@ export class Hud {
       <div class="panel-heading"><h2 id="visitor-title">${title}</h2></div>
       <div class="dialog-character">${portraitCard(sprite)}<div>
         <p>${description}</p>
-        ${encounter.kind === 'wolfAttack' ? `<p class="subtitle">Втрати · ${livestockOffers[encounter.lost].resident.toLowerCase()}.</p>` : ''}
+        ${'lost' in encounter ? `<p class="subtitle">Втрати · ${livestockOffers[encounter.lost].resident.toLowerCase()}.</p>` : ''}
       </div></div>
       ${button('Продовжити', 'data-dismiss-wildlife')}`
     this.library.paint(this.guest)
@@ -459,7 +534,8 @@ export class Hud {
       <div class="panel-heading"><h2 id="visitor-title">${escapeText(spouse)}</h2>${button('×', 'data-close-guest class="close" aria-label="Закрити розмову"')}</div>
       <div class="dialog-character">${portraitCard(spouseAsset(state, 'portrait', this.eventOpen, this.callbacks.visualSeason()))}
         <div><p>${holiday ? `Нині свято, ${escapeText(state.hero.name)}. Зайдімо до хати.`
-          : `Добридень, ${escapeText(state.hero.name)}. Як там робота?`}</p><p class="subtitle">${brides[spouseType ?? 'carpathian'].bonus}</p></div></div>
+          : `Добридень, ${escapeText(state.hero.name)}. ${traits[traitPair(state.dynasty.generation)[0]].line}`}</p><p class="subtitle">${brides[spouseType ?? 'carpathian'].bonus}</p></div></div>
+      ${button('Робота й пріоритети', 'data-open-household')}
       ${button('Змінити ім’я', 'data-edit-name="spouse"')}`
     this.library.paint(this.guest)
     this.guest.showModal()
@@ -524,7 +600,7 @@ export class Hud {
     const marriage = event === 'spouse'
     if (away(state, 'hero') || away(state, 'spouse')) return
     if (marriage ? family.spouse || !hasInterior(state.plots.cabin.stage)
-      : !family.spouse || !state.furnishings.cradle || family.children.length >= 1000) return
+      : !canBirth(state)) return
     const bride = marriage ? family.courtship : undefined
     if (marriage && !bride) {
       this.showFair()
@@ -544,11 +620,12 @@ export class Hud {
         state.tableSet = state.furnishings.table > 0
         state.furnishings.pokut = 1
         state.furnishings.rug = 1
-        queueEvent(state, 'wedding', 'wedding')
+        queueEvent(state, 'wedding', `wedding-${state.dynasty.generation}`)
+        writeChronicle(state, `Весілля · ${state.hero.name} і ${name}.`)
       } else if (event !== 'spouse') {
-        family.children.push({ name, kind: event, bornAt: state.hours })
-        queueEvent(state, 'christening', `child-${family.children.length}`)
+        birth(state, event, name)
       }
+      this.callbacks.sound('feast')
       this.callbacks.familyChanged()
     }, scene, marriage ? 'Відзначити весілля' : 'Зберегти ім’я')
     this.library.paint(this.root)
@@ -654,6 +731,7 @@ export class Hud {
     const gateControl = id === 'gate' && state.buildings.gate
       ? button(gateOpen(state) ? 'Зачинити ворота' : 'Відчинити ворота', 'data-toggle-gate') : ''
     const storeControl = id === 'komora' && state.buildings.komora ? button('Переглянути запаси', 'data-menu="store"') : ''
+    if (id === 'cabin' && damageAt(state, id)) summary += ` · Пошкоджено. Ремонтів · ${damageAt(state, id)}.`
     if (id === 'chest') return this.heading(title) + inventory(state, ['wool', 'yarn', 'linen', 'lizhnyk', 'leather'])
     const tableControl = id === 'table'
       ? button(state.tableSet ? 'Прибрати зі столу' : 'Накрити стіл', 'data-table',
@@ -680,10 +758,19 @@ export class Hud {
           <option value="">Авто</option>${options.map(([value, name]) =>
           `<option value="${value}">${name}</option>`).join('')}</select>`
       return this.heading('Налаштування') + `<fieldset class="atmosphere-settings">
+        <legend>Звук і карта</legend>
+        <label for="sound-volume">Гучність <output data-setting-value="volume"></output></label>
+        <input id="sound-volume" type="range" min="0" max="100" step="1" data-setting="volume">
+        <label for="map-contrast">Контраст <output data-setting-value="contrast"></output></label>
+        <input id="map-contrast" type="range" min="0" max="40" step="1" data-setting="contrast">
+      </fieldset><fieldset class="atmosphere-settings">
         <legend>Тест атмосфери</legend>
         ${select('season', 'Сезон', seasons.map(season => [season, season]))}
         ${select('weather', 'Погода', previewWeather.map(weather => [weather, weatherNames[weather]]))}
-        ${select('time', 'Час доби', Object.entries(dayParts))}
+        <div class="light-controls" role="group" aria-label="Час доби">
+          ${([['auto', 'За календарем'], ['day', dayParts.day], ['evening', dayParts.evening], ['night', dayParts.night]]).map(
+            ([id, label]) => button(label, `data-light="${id}" aria-pressed="false"`)).join('')}
+        </div>
       </fieldset><fieldset class="atmosphere-settings dev-events"><legend>Тест подій</legend>
         ${button('Візит Діда', 'data-debug="elder"')}${button('Візит Купця', 'data-debug="merchant"')}
         <label for="debug-feast">Свято</label><select id="debug-feast" data-debug-feast>
@@ -691,6 +778,18 @@ export class Hud {
         </select>
         ${button('Запустити свято', 'data-debug="feast"')}
       </fieldset>`
+    }
+    if (menu === 'household') return this.householdMarkup(state)
+    if (menu === 'chronicle') {
+      const last = state.chronicle.at(-1)
+      if (last !== this.bookTail || !this.bookMarkup) {
+        this.bookTail = last
+        this.bookMarkup = this.heading('Літопис роду') + `<div class="chronicle-book"><ol>
+          ${state.chronicle.slice().reverse().map(entry => `<li><time>${calendar(entry.at).date}</time>
+            <p>${escapeText(entry.text)}</p></li>`).join('')}
+          </ol></div>`
+      }
+      return this.bookMarkup
     }
     const heading = this.heading(menus[menu][1])
     switch (menu) {
@@ -714,7 +813,11 @@ export class Hud {
       }
       case 'store': {
         const visible = (Object.keys(goods) as Good[]).filter(good => this.showEmpty || state.stock[good] > 0)
-        return heading + `<div class="store-controls">${button('До торби', 'data-site="bag"')}
+        const warnings = winterWarnings(state)
+        const protection = storageProtection(state)
+        return heading + `<p class="subtitle">${protection === 3.2 ? 'Припаси захищає льох'
+          : protection > 1 ? 'Припаси захищає комора' : 'Свіжі припаси псуються швидше без льоху чи комори'}
+          ${warnings.length ? `<strong class="winter-warning">${warnings.join(' · ')}</strong>` : ''}</p><div class="store-controls">${button('До торби', 'data-site="bag"')}
           ${button('Показати порожні', `data-empty-slots aria-pressed="${this.showEmpty}"`)}</div>`
           + wallet(state) + (visible.length ? inventory(state, visible) : '<p>Комора порожня.</p>')
       }
@@ -722,13 +825,14 @@ export class Hud {
         const stations: [string, string, Good][] = [
           ['fire', 'Вогнище', 'wood'], ['chopping', 'Колода для рубання', 'logs'], ['mill', 'Ручні жорна', 'flour'],
           ['apiary', 'Пасіка', 'honey'], ['dairy', 'Сироварня', 'cheese'], ['smokehouse', 'Сушарня', 'driedApples'],
-          ['forge', 'Кузня', 'tools'],
+          ['forge', 'Кузня', 'tools'], ['carpentry', 'Столярня', 'boards'],
         ]
         const usable = stations.filter(([id]) => id === 'fire' || state.buildings[id as BuildingId] > 0)
         for (const [id, title, good] of [['stove', 'Піч', 'bread'], ['wheel', 'Прядка', 'yarn'], ['loom', 'Верстат', 'lizhnyk']] as const) {
           if (interiorTargetAvailable(state, id)) usable.push([id, title, good])
         }
-        return heading + `<div class="inventory-grid">${usable.map(([id, title, good]) =>
+        return heading + `<p class="subtitle">${toolNames[state.survival.toolQuality]} · ${rank(state.dynasty.heroPractice)}</p>
+          <div class="inventory-grid">${usable.map(([id, title, good]) =>
           button(`${frame()}${art(icon(good)!)}<span class="slot-label">${title}</span>`, `class="square-slot" data-site="${id}"`)).join('')}</div>`
       }
       case 'travel':
@@ -751,22 +855,47 @@ export class Hud {
             .map(([id, title]) => button(title, `data-site="${id}"`)).join('') : ''}</div>`
       case 'family': {
         const { spouse, spouseType, courtship, children } = state.family
+        const { dynasty } = state
+        const showKids = children.map((child, index) => ({ child, index })).filter(({ index }) => index !== dynasty.currentHeir)
         const card = (name: string, role: string, id: FamilyMember, key?: SpriteKey) =>
           `<div class="family-card">${portraitCard(key)}<div><strong>${escapeText(name)}</strong><small>${role}</small></div>
-            ${button('✎', `data-edit-name="${id}" aria-label="Змінити ім’я (${role})"`)}</div>`
-        const roomForChild = children.length < 1000
-        return heading + `<p class="subtitle">Настрій родини · ${state.community.mood}/100
+            ${button('✎', `data-edit-name="${id}" aria-label="Змінити ім’я"`)}</div>`
+        const heroSeed = dynasty.currentHeir === undefined ? 0 : dynasty.currentHeir + 9
+        return heading + `<p class="subtitle">Покоління ${dynasty.generation} · Настрій родини ${state.community.mood}/100
           ${state.elder.taughtChildren ? ` · Дід передав традиції дітям (${state.elder.taughtChildren})` : ''}
           ${state.elder.heirloom ? ' · Дідова бартка на вішаку' : ''}</p><div class="family-cards">
-          ${card(state.hero.name, 'Герой', 'hero', heroAsset(state, 'portrait', false, this.callbacks.visualSeason()))}
-          ${spouse ? card(spouse, `Дружина · ${brides[spouseType ?? 'carpathian'].name}`, 'spouse', spouseAsset(state, 'portrait', false, this.callbacks.visualSeason())) : ''}
-          ${children.map((child, index) => card(child.name, child.kind === 'daughter' ? 'Донька' : 'Син', index)).join('')}
-          </div><div class="panel-actions">${spouse
-            ? roomForChild ? state.furnishings.cradle
+          ${card(state.hero.name, `${heroAge(state)} р. · ${rank(dynasty.heroPractice)} · ${traitText(heroSeed)}`, 'hero',
+            heroAsset(state, 'portrait', false, this.callbacks.visualSeason()))}
+          ${spouse ? card(spouse, `${heiress(state) ? 'Чоловік' : 'Дружина'} · ${brides[spouseType ?? 'carpathian'].name} · ${describeHand(dynasty.spouse, dynasty.generation)}`,
+            'spouse', spouseAsset(state, 'portrait', false, this.callbacks.visualSeason())) : ''}
+          </div><div class="panel-actions">
+          ${button('Робота й наймити', 'data-menu="household"')}
+          ${button('Літопис роду', 'data-menu="chronicle"')}
+          ${spouse
+            ? state.furnishings.cradle ? canBirth(state)
               ? button('Народження доньки', 'data-family-event="daughter"') + button('Народження сина', 'data-family-event="son"')
-              : button('Підготувати колиску до народження дитини', 'data-site="furnish"') : ''
+              : '<p>Між народженнями дітей має минути щонайменше рік. Подружжя має бути вдома.</p>'
+              : button('Підготувати колиску до народження дитини', 'data-site="furnish"')
             : (courtship && hasInterior(state.plots.cabin.stage) ? button(`Весілля · ${brides[courtship].name}`, 'data-family-event="spouse"') : '')
-              + button('Знайомства на ярмарку', 'data-fair')}${button('Родинні обряди й календар', 'data-calendar')}</div>`
+              + button('Знайомства на ярмарку', 'data-fair')}
+          ${button('Родинні обряди й календар', 'data-calendar')}
+          ${canSucceed(state) ? button('Передати господарство спадкоємцю', 'data-succession') : ''}</div>
+          ${showKids.length ? '<h3>Діти й спадкоємці</h3>' : ''}
+          <div class="family-cards">${showKids.map(({ child, index }) => {
+            const profile = dynasty.children[index]
+            const age = childAge(state, index)
+            const role = profile.generation === dynasty.generation ? child.kind === 'daughter' ? 'Донька' : 'Син' : 'Родич'
+            return `<section class="descendant">${card(child.name, `${role} · ${age} р. · ${describeHand(profile.hand, index + 9)}`, index)}
+              <div class="family-actions">
+              ${profile.path ? `<p>Шлях · ${paths[profile.path]}</p>` : age >= 12
+                ? Object.entries(paths).map(([path, label]) => button(label, `data-child-path="${path}" data-child="${index}"`)).join('') : ''}
+              ${profile.partner ? `<p>У шлюбі · ${escapeText(profile.partner)}</p>` : age >= 18
+                ? button('Відзначити шлюб', `data-child-marriage="${index}"`) : ''}
+              ${age >= 6 ? button('Поговорити', `data-child-talk="${index}"`) : ''}
+              ${heirEligible(state, index) ? dynasty.heir === index ? '<p>Призначений спадкоємець</p>'
+                : button('Призначити спадкоємцем', `data-heir="${index}"`) : ''}
+              </div></section>`
+          }).join('')}</div>`
       }
       case 'saves':
         return heading + `<div class="save-slots">${saveIds.map(id => {
@@ -778,16 +907,47 @@ export class Hud {
     }
   }
 
+  private householdMarkup(state: GameState) {
+    const { dynasty } = state
+    const spouse = state.family.spouse
+    const help = !spouse ? '<p>Родинні пріоритети доступні після весілля.</p>' :
+      `<p><strong>${escapeText(spouse)}</strong> · ${describeHand(dynasty.spouse, dynasty.generation)}</p>
+        <p>Головна роль · ${duties[dynasty.priorities[0]]}${dynasty.spouse.job ? `<br>Робота · ${actions[dynasty.spouse.job.action].name}` : ''}</p>
+        <ol class="duty-list">${dynasty.priorities.map((duty, index) =>
+          `<li><strong>${duties[duty]}</strong>
+          ${button('На початок', `data-priority="${duty}" aria-label="${duties[duty]} на початок черги"`, index === 0)}
+          ${button(dynasty.urgent === duty ? 'Наказано' : 'Терміново', `data-urgent="${duty}" aria-label="Терміново · ${duties[duty]}"`,
+            dynasty.urgent === duty || away(state, 'spouse'))}</li>`).join('')}</ol>`
+    const hires = contractKeys.map((contract, index) => {
+      const offer = contracts[contract]
+      const worker = dynasty.workers.find(worker => worker.contract === contract)
+      if (worker) return `<section class="hire-card"><h4>${offer.name} · ${offer.title}</h4>
+        <p>${describeHand(worker.hand, index + 5)}</p><p>${traits[traitPair(index + 5)[0]].line}</p>
+        <p>${offer.pay} кр. і 1 × ${goods[worker.good]} щотижня · наступна оплата ${calendar(worker.payAt).date}
+        ${worker.endsAt ? `<br>Кінець найму · ${calendar(worker.endsAt).date}` : ''}</p>
+        ${worker.hand.job ? `<p>${actions[worker.hand.job.action].name}</p>` : ''}
+        ${button('Завершити найм', `data-dismiss-worker="${contract}"`)}</section>`
+      const kind = this.wage.get(contract) ?? 'flour'
+      return `<section class="hire-card"><h4>${offer.title}</h4>
+        <p>${offer.days ? `${offer.days} діб` : 'Безстроково'} · ${offer.pay} кр. і 1 товар щотижня</p>
+        <label>Товар для оплати <select data-wage="${contract}">${wageGoods.map(good =>
+          `<option value="${good}"${kind === good ? ' selected' : ''}>${goods[good]}</option>`).join('')}</select></label>
+        ${button('Найняти', `data-hire="${contract}" aria-label="Найняти · ${offer.title}"`)}</section>`
+    }).join('')
+    return this.heading('Робота й наймити') + button('До родини', 'data-menu="family"') + help + '<h3>Наймити</h3>' +
+      (hasInterior(state.plots.cabin.stage) ? hires : '<p>Найм відкриється після завершення хати.</p>')
+  }
+
   private calendarMarkup(state: GameState) {
     const upcoming = nextFeasts(state.hours).map(([id, date]) =>
       `<li><time>${calendar(date).date}</time><span>${eventTitle(state, id)}</span></li>`).join('')
     const ready = state.community.pending.map(({ id, key }) =>
-      button(eventTitle(state, id), `data-open-event="${id}" data-event-key="${key}"`)).join('')
+      button(eventTitle(state, id, key), `data-open-event="${id}" data-event-key="${key}"`)).join('')
     const past = communityEvents.flatMap(id => {
       const saved = state.community.decisions[id]
       if (!saved) return []
       const choice = eventOptions(state, id).find(option => option.id === saved.choice)
-      return [`<li><strong>${eventTitle(state, id)}</strong><span>${choice?.label ?? ''}</span></li>`]
+      return [`<li><strong>${eventTitle(state, id, saved.key)}</strong><span>${choice?.label ?? ''}</span></li>`]
     }).join('')
     return this.heading('Календар подій') + button('До подорожей', 'data-back-travel') +
       `<div class="panel-actions">${ready || '<p>Подій для вибору зараз немає.</p>'}</div>
@@ -884,10 +1044,61 @@ export class Hud {
     const button = (event.target as HTMLElement).closest<HTMLButtonElement>('button')
     if (!button) return
     const d = button.dataset
+    const state = this.callbacks.state()
     if (d.tip) {
       if (button === this.activeTip && this.pinnedTip) this.closeTip()
       else this.showTip(button, true)
-    } else if (d.speed !== undefined) this.callbacks.speed(Number(d.speed) as Speed)
+    } else if ('mute' in d) this.callbacks.settings({ muted: !state.settings.muted })
+    else if ('goalToggle' in d) this.callbacks.settings({ goalCollapsed: !state.settings.goalCollapsed })
+    else if (d.light) {
+      this.atmospherePreview.time = d.light === 'auto' ? undefined : d.light as keyof typeof dayParts
+      if (d.light !== 'auto') this.atmospherePreview.weather = 'clear'
+      const weather = this.panel.querySelector<HTMLSelectElement>('[data-preview="weather"]')
+      if (weather) weather.value = this.atmospherePreview.weather ?? ''
+      this.updated(state)
+    }
+    else if ('openHousehold' in d) {
+      this.dismissGuest()
+      this.closePanel()
+      this.menu = 'household'
+      this.refreshPanel()
+    }
+    else if (d.priority && dutyKeys.includes(d.priority as Duty)) {
+      prioritize(state, d.priority as Duty)
+      this.callbacks.familyChanged()
+    }
+    else if (d.urgent && dutyKeys.includes(d.urgent as Duty)) {
+      this.notify(requestDuty(state, d.urgent as Duty))
+      this.callbacks.familyChanged()
+    }
+    else if (d.hire && contractKeys.includes(d.hire as Contract)) {
+      const contract = d.hire as Contract
+      this.notify(hire(state, contract, this.wage.get(contract) ?? 'flour'))
+      this.callbacks.familyChanged()
+    }
+    else if (d.dismissWorker && contractKeys.includes(d.dismissWorker as Contract)) {
+      state.dynasty.workers = state.dynasty.workers.filter(worker => worker.contract !== d.dismissWorker)
+      this.callbacks.familyChanged()
+    }
+    else if (d.childPath && Object.hasOwn(paths, d.childPath)) {
+      const message = choosePath(state, Number(d.child), d.childPath as ChildPath)
+      if (message) { this.notify(message); this.callbacks.familyChanged() }
+    }
+    else if (d.childMarriage !== undefined) {
+      const message = marryChild(state, Number(d.childMarriage))
+      if (message) { this.notify(message); this.callbacks.familyChanged(); this.callbacks.sound('feast') }
+    }
+    else if (d.childTalk !== undefined) {
+      const index = Number(d.childTalk)
+      const child = state.family.children[index]
+      if (child && childAge(state, index) >= 6) this.notify(`${child.name} · ${traits[traitPair(index + 9)[0]].line}`)
+    }
+    else if (d.heir !== undefined && heirEligible(state, Number(d.heir))) {
+      state.dynasty.heir = Number(d.heir)
+      this.callbacks.familyChanged()
+    }
+    else if ('succession' in d) this.callbacks.succession()
+    else if (d.speed !== undefined) this.callbacks.speed(Number(d.speed) as Speed)
     else if ('hero' in d) this.select()
     else if ('spouse' in d) this.showSpouse()
     else if ('fair' in d) this.showFair()
@@ -934,6 +1145,8 @@ export class Hud {
         this.closePanel()
         this.menu = next
         this.refreshPanel(true)
+        this.updateSettings(state)
+        if (['chronicle', 'store', 'saves', 'family'].includes(next)) this.callbacks.sound('paper')
       }
     } else if (d.site) this.callbacks.target(d.site, true)
     else if ('toggleGate' in d) this.callbacks.toggleGate()

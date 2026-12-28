@@ -5,6 +5,8 @@ import { stoveUpgrades } from '../systems/interior'
 import type { SpriteKey } from './assetPaths'
 
 type View = 'full' | 'portrait'
+export const heiress = (state: GameState) =>
+  state.dynasty.currentHeir !== undefined && state.family.children[state.dynasty.currentHeir]?.kind === 'daughter'
 const heavyWork = new Set<string>([
   'chop', 'uproot', 'clear', 'split', 'till', 'sow', 'harvest', 'gatherHay', 'plantApple', ...stoveUpgrades,
 ])
@@ -16,6 +18,10 @@ export function isFestive(state: GameState, eventOpen = false) {
 }
 
 export function heroAsset(state: GameState, view: View, eventOpen = false, season = seasonAt(state.hours)): SpriteKey {
+  if (heiress(state)) {
+    const mode = eventOpen || isFestive(state) ? 'festive' : season === 'Зима' ? 'winter' : 'daily'
+    return `bride_carpathian_${mode}_${view}`
+  }
   const job = state.hero.queue[0]
   const mode = eventOpen ? 'festive' : season === 'Зима' ? 'winter'
     : job && job.progress > 0 && usesWorkSprite(job.action)
@@ -25,6 +31,7 @@ export function heroAsset(state: GameState, view: View, eventOpen = false, seaso
 
 export function spouseAsset(state: GameState, view: View, eventOpen = false, season = seasonAt(state.hours)): SpriteKey {
   const mode = eventOpen ? 'festive' : season === 'Зима' ? 'winter' : isFestive(state) ? 'festive' : 'daily'
+  if (heiress(state)) return `hero_${mode}_${view}`
   return `bride_${state.family.spouseType ?? 'carpathian'}_${mode}_${view}`
 }
 

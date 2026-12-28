@@ -8,6 +8,7 @@ import { animalViews, gateOpen, visibleAnimals } from '../systems/animals'
 import { buildings, dwelling, dwellingPhase, fenceSprites, gateOpenSprites, hasShelter, hayCapacity, woodshedThreshold } from '../systems/construction'
 import { elderLodges, elderPresent } from '../systems/elder'
 import { away, openMarket } from '../systems/market'
+import { damageAt } from '../systems/survival'
 import { Camera } from '../world/camera'
 import { boulders, buildingIds, buildingSites, bushes, elderPlace, fenceSites, fire, heroStart, home, isYardProp, mapSize, merchantPlace, mushrooms, orchard, plots, project, tent, trees, unproject, yardPropSlots, type BuildingId, type Point, type YardProp } from '../world/map'
 import { flame, plotArt, portrait, shadow } from './art'
@@ -111,6 +112,7 @@ const sparks = Array.from({ length: 18 }, () => ({ offset: random(), drift: rand
 export class Scene {
   private world = new Container()
   private props = new Container({ sortableChildren: true })
+  private eveningShadows = new Graphics()
   private markers = new Graphics()
   private swapMarkers = new Graphics()
   private atmosphere = new Atmosphere()
@@ -158,7 +160,7 @@ export class Scene {
       this.water = makeTerrain(ground, this.props)
       zoneLabels(ground)
     }
-    this.world.addChild(ground, this.atmosphere.back, this.markers, this.props, this.chips, this.swapMarkers)
+    this.world.addChild(ground, this.eveningShadows, this.atmosphere.back, this.markers, this.props, this.chips, this.swapMarkers)
     app.stage.addChild(this.world, this.atmosphere.root, this.room.root)
     this.add('tent', tent, 80, 58)
     const hearth = this.add('fire', fire, 37, 28)
@@ -225,10 +227,9 @@ export class Scene {
       slope = await loadSlope(season)
     }
     const app = new Application()
-    const mobile = window.matchMedia('(pointer: coarse)').matches
     await app.init({
-      resizeTo: container, ...(slope ? { backgroundAlpha: 0 } : { backgroundColor: 0x273c32 }), antialias: !mobile,
-      resolution: Math.min(window.devicePixelRatio || 1, mobile ? 1.5 : 2), autoDensity: true,
+      resizeTo: container, ...(slope ? { backgroundAlpha: 0 } : { backgroundColor: 0x273c32 }), antialias: true,
+      resolution: Math.min(window.devicePixelRatio || 1, 2), autoDensity: true,
       preference: 'webgl', preferWebGLVersion: 2, powerPreference: 'low-power',
     })
     return new Scene(app, container, onTarget, onMove, library, season, slope)
@@ -262,7 +263,7 @@ export class Scene {
       this.library.get(heroAsset(state, 'full', eventOpen, requested), true)
       if (state.family.spouse) this.library.get(spouseAsset(state, 'full', eventOpen, requested), true)
     }
-    this.slope?.update(requested, dt)
+    this.slope?.update(requested, dt, state.settings.contrast)
     this.season = this.slope?.season ?? requested
     this.camera.resize(screen.width, screen.height)
     this.camera.update(dt)
@@ -301,8 +302,8 @@ export class Scene {
     if (this.spouse.root.visible) {
       const hours = state.hours % 24
       const working = hours >= 8 && hours < 17 && !isFestive(state, eventOpen)
-      const spot = working && state.family.spouseType === 'polissia' ? bushes[0]
-        : working && state.family.spouseType === 'steppe' && state.buildings.komora ? buildingSites.komora : plots[0]
+      const duty = state.dynasty.spouse.job?.target
+      const spot = duty ? sitePosition(state, duty) : working && state.family.spouseType === 'polissia' ? bushes[0] : plots[0]
       this.displaySpouse = this.animatePerson(this.spouse, this.displaySpouse, { x: spot.x + .95, y: spot.y + .8 }, dt,
         spouseAsset(state, 'full', eventOpen, this.season))
     }
@@ -609,6 +610,22 @@ export class Scene {
     const { width, height } = this.app.screen
     const weather = preview.weather ?? weatherAt(state.hours, this.season)
     const hours = preview.time ? dayPartHours[preview.time] : state.hours % 24
+    this.eveningShadows.clear()
+    const evening = Math.max(0, 1 - Math.abs(hours - 18.8) / 2.4) * (weather === 'clear' ? 1 : .3)
+    if (evening > .02) {
+      for (const node of this.nodes.values()) {
+        if (!node.root.visible || !node.hasImage || (node.height < 52 && !node.matureTree)) continue
+        const { x, y } = node.root
+        const reach = node.height * node.worldScale * (.42 + evening * .4)
+        const radius = Math.min(node.groundWidth * .32, reach * .35) * node.worldScale
+        for (let layer = 1; layer <= 3; layer++) {
+          const spread = radius * (1 + layer * .15)
+          this.eveningShadows.poly([x - spread, y, x, y + spread * .45,
+            x + reach, y + reach * .31 + spread * .28, x + reach + spread * .35, y + reach * .31])
+            .fill({ color: 0x252442, alpha: evening * .072 })
+        }
+      }
+    }
     this.flames.clear()
     const time = this.time
     if (state.fireHours > 0) {
@@ -625,17 +642,24 @@ export class Scene {
     const stage = state.plots.cabin.stage
     const cabin = this.nodes.get('cabin')!
     const fixtures = stage === 'roof' || stage === 'fortress' ? houseLights[stage] : undefined
-    const house = fixtures && cabin.hasImage && state.stoveHours > 0 ? {
-      windows: fixtures.windows.map(point => cabin.imagePoint(point)),
-      chimney: cabin.imagePoint(fixtures.chimney),
+    const house = fixtures && cabin.hasImage ? {
+      windows: fixtures.windows.map(point => ({ ...cabin.imagePoint(point), strength: state.stoveHours > 0 ? 1 : .42 })),
+      chimney: state.stoveHours > 0 ? cabin.imagePoint(fixtures.chimney) : undefined,
     } : undefined
     const hearth = this.toWorld(fire)
     const torch = this.hero.root.visible && state.torchHours > 0 ? {
       point: { x: this.hero.root.x + this.hero.offset.scale.x * 10 * this.objectScale, y: this.hero.root.y - 22 * this.objectScale },
       scale: this.objectScale,
     } : undefined
-    this.atmosphere.render(time, hours, weather, width, height, this.world.position, this.camera.scale,
+    const stations = (['forge', 'smokehouse'] as const).map(id => {
+      const node = this.nodes.get(id)!
+      const active = state.hero.queue[0]?.target === id && state.hero.queue[0].progress > 0
+        || (id === 'forge' ? state.survival.forgeHours : state.survival.smokeHours) > 0
+      return active && state.buildings[id] >= (id === 'forge' ? 1 : 3) && !damageAt(state, id)
+        ? node.imagePoint([.51, .63]) : undefined
+    })
+    this.atmosphere.render(this.app.renderer, time, hours, weather, width, height, this.world.position, this.camera.scale,
       state.fireHours > 0 ? { point: { x: hearth.x, y: hearth.y - 9 * this.objectScale }, scale: this.objectScale } : undefined,
-      house, torch)
+      house, torch, stations)
   }
 }

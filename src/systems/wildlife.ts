@@ -24,12 +24,16 @@ export const wildlifeEvents = {
     title: 'Вовк напав на двір', sprite: 'wolf',
     description: 'Уночі вовк пробрався на подвір’я і напав на худобу.',
   },
+  bearAttack: {
+    title: 'Ведмідь напав на двір', sprite: 'bear',
+    description: 'Ведмідь вийшов із лісу й дістався до худоби. Міцна огорожа та пес допомагають відлякувати хижаків.',
+  },
 } as const satisfies Record<string, { title: string; sprite: SpriteKey; description: string }>
 
 export type WildlifeEventId = keyof typeof wildlifeEvents
 export type WildlifeEncounter =
-  | { kind: Exclude<WildlifeEventId, 'wolfAttack'> }
-  | { kind: 'wolfAttack'; lost: LivestockAction }
+  | { kind: Exclude<WildlifeEventId, 'wolfAttack' | 'bearAttack'> }
+  | { kind: 'wolfAttack' | 'bearAttack'; lost: LivestockAction }
 
 const woodlandEncounters = ['bearTracks', 'forestDeer', 'gardenBoar'] as const
 
@@ -37,6 +41,10 @@ export function wildlifeEncounterAtHour(state: GameState, hour: number): Wildlif
   const day = Math.floor(state.hours / 24)
   const encounterDay = day % 14 === 7
   if (hour === 22) {
+    if (day > 20 && day % 9 === 6 && seasonAt(state.hours) !== 'Зима') {
+      const lost = nightVisit(state, true)
+      if (lost) return { kind: 'bearAttack', lost }
+    }
     const lost = nightVisit(state)
     if (lost) return { kind: 'wolfAttack', lost }
     if (encounterDay && seasonAt(state.hours) === 'Зима') return { kind: 'winterWolves' }

@@ -6,6 +6,7 @@ import { boulders, buildingSites, bushes, distance, fire, home, isYardProp, mush
 import { isLivestockAction, livestockActions, livestockOffers } from './animals'
 import { buildings, construction, constructionLock, dwelling, dwellingPhase, hasInterior, hasShelter, hayCapacity, type BuildAction } from './construction'
 import { furnishingActions, furnishingPlans, houseActions, interiorTargetAvailable, interiorTargets, isFurnishingAction, isInteriorTarget, stoveUpgrades } from './interior'
+import { damageAt } from './survival'
 
 export const actions = {
   chop: { name: 'Зрубати дерево', hours: 1.5 },
@@ -37,8 +38,16 @@ export const actions = {
   milkAnimals: { name: 'Видоїти худобу', hours: .75 },
   shearSheep: { name: 'Настригти вовни', hours: 1 },
   makeCheese: { name: 'Зробити бринзу', hours: 2, cost: { milk: 2, salt: 1 } },
+  makeBudz: { name: 'Зварити будз', hours: 1.5, cost: { milk: 2, wood: 1 } },
+  saltBudz: { name: 'Засолити будз на бринзу', hours: .75, cost: { budz: 2, salt: 1 } },
   dryApples: { name: 'Насушити яблук', hours: 1, cost: { apples: 2 } },
+  butcherPig: { name: 'Заготувати свіже м’ясо зі свині', hours: 2 },
+  smokeMeat: { name: 'Закоптити м’ясо', hours: 2, cost: { meat: 2, wood: 1, salt: 1 } },
+  sawBoards: { name: 'Розпиляти колоду на дошки', hours: 1.25, cost: { logs: 1 } },
   makeTools: { name: 'Викувати інструменти', hours: 2, cost: { nails: 2, wood: 1 } },
+  honeAxe: { name: 'Нагострити сокиру', hours: .75, cost: { stone: 1 } },
+  forgeAxe: { name: 'Викувати гуцульську сокиру', hours: 3, cost: { tools: 1, nails: 2, boards: 1, wood: 1 } },
+  repairSite: { name: 'Полагодити споруду', hours: 1.5, cost: { logs: 1, stone: 1 } },
   restBench: { name: 'Перепочити на лавці', hours: 1.5 },
 } satisfies Record<string, { name: string; hours: number; cost?: Supplies }>
 export type ActionKey = keyof typeof actions
@@ -120,11 +129,13 @@ export function siteActions(state: GameState, id: string): ActionKey[] {
     const level = state.buildings[building]
     const next = buildings[building].phases[level]
     const choices: ActionKey[] = next && !constructionLock(state, next.action) ? [next.action] : []
+    if (damageAt(state, id)) choices.unshift('repairSite')
     if (building === 'bridge') choices.push('drawWater')
     if (building === 'haystack' && level) choices.push('gatherHay', 'feedHay')
     if (level) {
       if (building === 'well' || building === 'barrel') choices.push('drawWater')
-      if (building === 'chopping') choices.push('split')
+      if (building === 'chopping') choices.push('split', 'honeAxe')
+      if (building === 'carpentry') choices.push('sawBoards')
       if (building === 'bench') choices.push('restBench')
       if (building === 'mill') choices.push('millFlour')
       if (building === 'apiary') choices.push('collectHoney')
@@ -132,9 +143,10 @@ export function siteActions(state: GameState, id: string): ActionKey[] {
       if (building === 'stable' && (state.livestock.buyCow !== undefined || state.livestock.buyGoat !== undefined ||
         state.livestock.buySheep !== undefined)) choices.push('milkAnimals')
       if (building === 'stable' && state.livestock.buySheep !== undefined) choices.push('shearSheep')
-      if (building === 'dairy') choices.push('makeCheese')
-      if (building === 'smokehouse') choices.push('dryApples')
-      if (building === 'forge') choices.push('makeTools')
+      if (building === 'stable' && state.livestock.buyPig !== undefined) choices.push('butcherPig')
+      if (building === 'dairy') choices.push('makeCheese', 'makeBudz', 'saltBudz')
+      if (building === 'smokehouse') choices.push('dryApples', ...(level === 3 ? ['smokeMeat'] as const : []))
+      if (building === 'forge') choices.push('makeTools', 'forgeAxe')
     }
     for (const key of livestockActions) {
       const offer = livestockOffers[key]
@@ -147,6 +159,7 @@ export function siteActions(state: GameState, id: string): ActionKey[] {
   if (stage && dwellingPhase(stage)) {
     const next = dwelling[stage].next
     const choices: ActionKey[] = next && !constructionLock(state, next) ? [next] : []
+    if (id === 'cabin' && damageAt(state, id)) choices.unshift('repairSite')
     if (hasInterior(stage) && state.houseLevel === 1) choices.unshift('upgradeHouse')
     if (hasShelter(stage)) choices.push('sleep', 'eat', 'heal')
     return choices
@@ -168,6 +181,10 @@ export function blocked(state: GameState, id: string, key: ActionKey): string | 
     : id === 'garden' && state.plots.garden.stage !== 'tilled' && state.plots.garden.stage !== 'sown' ? constructionLock(state, 'garden') : undefined
   if (lock) return lock
   if (!siteActions(state, id).includes(key)) return 'Ця робота вже недоступна.'
+  if (key !== 'repairSite' && (damageAt(state, id) || (isInteriorTarget(id) || id === 'furnish') && damageAt(state, 'cabin')) &&
+    !['sleep', 'eat', 'heal', 'lightStove'].includes(key)) return 'Спершу полагодьте споруду.'
+  if (key === 'honeAxe' && state.survival.toolQuality >= 2 && state.survival.toolWear === 0) return 'Лезо вже гостре.'
+  if (key === 'forgeAxe' && state.survival.toolQuality === 3) return 'У вас уже є кована сокира.'
   const cost = getCost(key)
   if (!has(state.stock, cost)) {
     return 'Бракує: ' + (Object.keys(cost) as Good[]).filter(good => state.stock[good] < cost[good]!)
@@ -199,6 +216,7 @@ export function blocked(state: GameState, id: string, key: ActionKey): string | 
   if (key === 'bake' && state.stoveHours <= 0) return 'Спершу розпаліть піч.'
   if (key === 'drawWater' && id === 'barrel' && weatherAt(state.hours) !== 'rain') return 'Дощівку можна зібрати під час дощу.'
   if (key === 'milkAnimals' || key === 'collectEggs' || key === 'collectHoney' || key === 'shearSheep') {
+    if (state.survival.unfed && (key === 'milkAnimals' || key === 'shearSheep')) return 'Худоба голодна. Дайте сіно.'
     const readyAt = state.produceReadyAt[key] ?? 0
     if (readyAt > state.hours) return `Наступний збір через ≈ ${Math.ceil(readyAt - state.hours)} год.`
   }
