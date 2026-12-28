@@ -59,23 +59,25 @@ function eventToken(value: unknown) {
 }
 
 function decodeStepFour(state: GameState, input: Record<string, unknown>) {
-  const elder = record(input.elder)
+  const elder = { ...state.elder, ...record(input.elder) }
   state.elder = {
     introduced: flag(elder.introduced), rainAdvice: flag(elder.rainAdvice), coldAdvice: flag(elder.coldAdvice),
     helped: flag(elder.helped), endorsed: flag(elder.endorsed), home: choice(elder.home, elderHomes),
     visit: elder.visit === undefined ? undefined : choice(elder.visit, elderVisits),
     decisionYear: number(elder.decisionYear, 0, 1e9, true), staysUntil: number(elder.staysUntil),
+    adviceUntil: number(elder.adviceUntil),
     farewellAt: number(elder.farewellAt), taughtChildren: number(elder.taughtChildren, 0, 1000, true),
     heirloom: flag(elder.heirloom),
   }
-  const community = record(input.community)
+  if (state.elder.home === 'deceased' || state.elder.introduced && state.elder.visit === 'intro') delete state.elder.visit
+  const community = { ...state.community, ...record(input.community) }
   state.community.mood = number(community.mood, 0, 100, true)
   state.community.previewCount = number(community.previewCount, 0, 1e9, true)
   state.community.pending = list(community.pending, 2000).map(value => {
     const entry = record(value)
     return { id: choice(entry.id, communityEvents), key: eventToken(entry.key),
       expiresAt: entry.expiresAt === undefined ? undefined : number(entry.expiresAt) }
-  })
+  }).filter(entry => !entry.key.startsWith('preview-') && (entry.expiresAt === undefined || entry.expiresAt > state.hours))
   const decisions = record(community.decisions)
   for (const id of Object.keys(decisions)) {
     const event = choice(id, communityEvents)
@@ -84,7 +86,7 @@ function decodeStepFour(state: GameState, input: Record<string, unknown>) {
       key: eventToken(entry.key), choice: eventToken(entry.choice), at: number(entry.at, 0, state.hours),
     }
   }
-  const market = record(input.market)
+  const market = { ...state.market, ...record(input.market) }
   state.market = {
     merchantSeason: number(market.merchantSeason, 0, 1e9, true), merchantUntil: number(market.merchantUntil),
     harvestSeason: number(market.harvestSeason, 0, 1e9, true), harvests: number(market.harvests, 0, 1e9, true),
@@ -94,8 +96,10 @@ function decodeStepFour(state: GameState, input: Record<string, unknown>) {
     const traveler = typeof trip.traveler === 'number' ? number(trip.traveler, 0, state.family.children.length - 1, true)
       : choice(trip.traveler, ['hero', 'spouse'] as const)
     if (traveler === 'spouse' && !state.family.spouse) throw invalid()
-    const arrivesAt = number(trip.arrivesAt)
-    state.market.trip = { traveler, arrivesAt, returnsAt: number(trip.returnsAt, arrivesAt, arrivesAt + 24) }
+    // A corrupt date must never drive an unbounded synchronous "wait for fair".
+    const arrivesAt = Math.round(number(trip.arrivesAt, 0, state.hours + 24 + 1e-8) * 60) / 60
+    const returnsAt = Math.round(number(trip.returnsAt, arrivesAt - 1e-8, arrivesAt + 24 + 1e-8) * 60) / 60
+    if (returnsAt > state.hours) state.market.trip = { traveler, arrivesAt, returnsAt }
   }
 }
 
@@ -115,10 +119,11 @@ function hand(value: unknown): Hand {
 }
 
 function decodeStepFive(state: GameState, input: Record<string, unknown>) {
-  const settings = record(input.settings)
+  const settings = { ...state.settings, ...record(input.settings ?? {}) }
   state.settings = {
     muted: flag(settings.muted), volume: number(settings.volume, 0, 1),
     contrast: number(settings.contrast, 0, .4), goalCollapsed: flag(settings.goalCollapsed),
+    sharpness: number(settings.sharpness, 0, 1),
   }
   const dynasty = record(input.dynasty)
   const generation = number(dynasty.generation, 1, 1001, true)
@@ -154,7 +159,7 @@ function decodeStepFive(state: GameState, input: Record<string, unknown>) {
     if (typeof entry.text !== 'string' || entry.text.length < 1 || entry.text.length > 1000) throw invalid()
     return { at: number(entry.at, 0, state.hours), text: entry.text }
   })
-  const survival = record(input.survival)
+  const survival = { ...state.survival, ...record(input.survival ?? {}) }
   const damage = record(survival.damage)
   for (const id of repairableSites) {
     if (damage[id] !== undefined) state.survival.damage[id] = number(damage[id], 1, 3, true)
@@ -208,7 +213,7 @@ export function decode(json: string): GameState {
   if (!legacy && input.version !== 2 && !modern) throw invalid()
   const state = newGame()
   state.hours = number(input.hours)
-  state.speed = choice(input.speed, speeds)
+  state.speed = choice(input.speed ?? 1, speeds)
   state.honor = number(input.honor, -100, 1e9, true)
   state.money = number(input.money, 0, 1e9)
   if (!Number.isInteger(state.money * 4)) throw invalid()
@@ -273,7 +278,7 @@ export function decode(json: string): GameState {
     state.plots.cabin.stage = 'hutFooting'
   }
   const savedTrees = list(input.trees, state.trees.length)
-  if (savedTrees.length !== 9 && savedTrees.length !== state.trees.length) throw invalid()
+  if (![9, 18, state.trees.length].includes(savedTrees.length)) throw invalid()
   if (savedTrees.length === 9 && distance(state.hero.position, fire) < 1.45) state.hero.position = { ...heroStart }
   for (const [index, value] of savedTrees.entries()) {
     state.trees[index] = choice(value, ['tree', 'stump', 'cleared'] as const)
@@ -312,7 +317,7 @@ export function decode(json: string): GameState {
   }
   if (current) {
     state.houseLevel = choice(input.houseLevel, [1, 2] as const)
-    const room = record(input.furnishings)
+    const room = { ...state.furnishings, ...record(input.furnishings) }
     const levels = [0, 1, 2] as const
     const owned = [0, 1] as const
     state.furnishings = {
@@ -322,9 +327,9 @@ export function decode(json: string): GameState {
       gear: choice(room.gear, owned), cradle: choice(room.cradle, owned), loomDeployed: flag(room.loomDeployed),
     }
     if (state.furnishings.loomDeployed && (state.houseLevel !== 2 || !state.furnishings.loom)) throw invalid()
-    state.yardPropSlots = list(input.yardPropSlots, yardPropSlots.length, true)
+    state.yardPropSlots = list(input.yardPropSlots ?? state.yardPropSlots, yardPropSlots.length, true)
       .map(value => value === null ? null : choice(value, yardProps))
-    if (yardProps.some(prop => !state.yardPropSlots.includes(prop))) throw invalid()
+    if (!state.yardPropSlots.includes(null) || yardProps.some(prop => !state.yardPropSlots.includes(prop))) throw invalid()
   } else if (hasInterior(state.plots.cabin.stage)) {
     state.houseLevel = state.plots.cabin.stage === 'fortress' ? 2 : 1
     if (modern) {
@@ -360,6 +365,10 @@ export function decode(json: string): GameState {
 
 export function save(id: SaveId, state: GameState) {
   localStorage.setItem(key(id), JSON.stringify(state))
+}
+
+export function clearAutosave() {
+  localStorage.removeItem(key('auto'))
 }
 
 export function load(id: SaveId): GameState | undefined {

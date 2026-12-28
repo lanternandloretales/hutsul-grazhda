@@ -48,7 +48,7 @@ export function calendar(hours: number) {
   const hour = date.getUTCHours()
   const minute = date.getUTCMinutes()
   return {
-    day: Math.floor(hours / 24),
+    day: Math.floor(hours / 24) + 1,
     hour,
     date: date.toLocaleDateString('uk-UA', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }),
     season: seasonAt(hours),

@@ -15,7 +15,7 @@ export class Camera {
   private keys = new Set<string>()
   private pointer?: { id: number; start: Point; time: number; center: Point; moved: boolean }
 
-  constructor(canvas: HTMLCanvasElement, private toWorld = project, private image?: { width: number; height: number }) {
+  constructor(private canvas: HTMLCanvasElement, private toWorld = project, private image?: { width: number; height: number }) {
     this.center = toWorld(home)
     canvas.addEventListener('pointerdown', event => {
       if (this.pointer || event.button !== 0 || !event.isPrimary) return
@@ -89,6 +89,13 @@ export class Camera {
   }
 
   focus(point: Point) { this.center = this.clamp(this.toWorld(point)) }
+
+  reset(point: Point) {
+    this.keys.clear()
+    this.pointer = undefined
+    this.canvas.classList.remove('panning')
+    this.focus(point)
+  }
 
   private clamp(point: Point): Point {
     if (this.image) return {

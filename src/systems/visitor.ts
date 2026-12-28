@@ -22,7 +22,7 @@ export function answerGuest(state: GameState, reply: Reply): string | undefined 
     state.honor++
     state.stock.seed += 2
   } else {
-    state.honor -= 2
+    state.honor = Math.max(-100, state.honor - 2)
   }
   state.guest.phase = 'leaving'
   return reply === 'share' ? 'Петро подякував і залишив дрова та борошно.'

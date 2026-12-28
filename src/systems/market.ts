@@ -44,7 +44,7 @@ const merchantStock = {
 
 export function offersAt(state: GameState, source: MarketSource): MarketGood[] {
   return source === 'fair' ? marketGoods
-    : ['salt', 'nails', 'flour', 'cheese', 'honey', 'wool', 'lizhnyk', ...merchantStock[seasonAt(state.hours)]]
+    : ['salt', 'nails', 'stone', 'flour', 'cheese', 'honey', 'wool', 'lizhnyk', ...merchantStock[seasonAt(state.hours)]]
 }
 
 export function openMarket(state: GameState, source: MarketSource) {
@@ -92,7 +92,8 @@ export function departForFair(state: GameState, traveler: Traveler) {
   const person = travelers(state).find(entry => entry.id === traveler)
   if (!person) return 'Цей член родини ще не може вирушити сам.'
   const duration = fairTravelHours(state)
-  state.market.trip = { traveler, arrivesAt: state.hours + duration / 2, returnsAt: state.hours + duration }
+  const minute = Math.round(state.hours * 60)
+  state.market.trip = { traveler, arrivesAt: (minute + duration * 30) / 60, returnsAt: (minute + duration * 60) / 60 }
   return `${person.name} вирушає на ярмарок · ${duration} год на подорож.`
 }
 

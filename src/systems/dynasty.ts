@@ -76,6 +76,7 @@ export function succeed(state: GameState) {
   dynasty.currentHeir = index
   dynasty.heroBornAt = child.bornAt
   dynasty.heroPractice = profile.hand.practice
+  delete profile.hand.job
   dynasty.heir = undefined
   dynasty.urgent = undefined
   dynasty.spouse = newHand()
@@ -220,7 +221,7 @@ export function householdDay(state: GameState, notify: Notice) {
       child.grown = true
       writeChronicle(state, `${state.family.children[index].name} досягає повноліття.`)
     }
-    if (Math.floor(state.hours / 24) % 7 === 0 && childAge(state, index) >= 12) {
+    if (index !== dynasty.currentHeir && Math.floor(state.hours / 24) % 7 === 0 && childAge(state, index) >= 12) {
       if (child.path === 'literacy') { child.hand.practice++; changeMood(state, 1) }
       if (child.path === 'traditions') { child.hand.practice++; state.honor++ }
     }

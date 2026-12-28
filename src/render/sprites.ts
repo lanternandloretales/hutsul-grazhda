@@ -36,6 +36,12 @@ export class SpriteLibrary {
   show(element: HTMLImageElement, key: SpriteKey) {
     if (element.dataset.art === key && element.dataset.loadingArt === key && this.images.has(key)) return
     element.dataset.art = element.dataset.loadingArt = key
+    void this.imageUrl(key).then(url => {
+      if (url && element.dataset.art === key) element.src = url
+    })
+  }
+
+  imageUrl(key: SpriteKey) {
     let image = this.images.get(key)
     if (!image) {
       image = this.request(key, true).then(texture => {
@@ -47,9 +53,7 @@ export class SpriteLibrary {
       })
       this.images.set(key, image)
     }
-    void image.then(url => {
-      if (url && element.dataset.art === key) element.src = url
-    })
+    return image
   }
 
   paint(root: ParentNode) {

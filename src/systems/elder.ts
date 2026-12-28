@@ -5,6 +5,7 @@ import { weatherAt } from '../core/weather'
 import { edibleGoods, foodCount, has, transfer } from '../entities/inventory'
 import { hasInterior } from './construction'
 import { changeMood, queueEvent } from './community'
+import { elderPlace, elderTrail } from '../world/map'
 
 export const elderVisits = ['intro', 'rain', 'cold', 'help', 'endorse', 'request'] as const
 export type ElderVisit = typeof elderVisits[number]
@@ -20,6 +21,7 @@ export interface ElderState {
   home: ElderHome
   decisionYear: number
   staysUntil: number
+  adviceUntil: number
   farewellAt: number
   taughtChildren: number
   heirloom: boolean
@@ -27,25 +29,36 @@ export interface ElderState {
 
 export const startingElder = (): ElderState => ({
   introduced: false, rainAdvice: false, coldAdvice: false, helped: false, endorsed: false,
-  home: 'alone', decisionYear: 0, staysUntil: 0, farewellAt: 0, taughtChildren: 0, heirloom: false,
+  home: 'alone', decisionYear: 0, staysUntil: 0, adviceUntil: 0, farewellAt: 0, taughtChildren: 0, heirloom: false,
 })
 
+// Fifteen game minutes take 3.125 seconds at 1×. The clock also saves the walk's progress.
+const arrival = 8.25
+export function elderApproach(state: GameState) {
+  if (state.elder.introduced || state.elder.visit || state.hours < 8 || state.hours >= arrival) return
+  const t = (state.hours - 8) / (arrival - 8)
+  return {
+    x: elderTrail.x + (elderPlace.x - elderTrail.x) * t,
+    y: elderTrail.y + (elderPlace.y - elderTrail.y) * t,
+  }
+}
+
 export const elderPresent = (state: GameState) =>
-  state.elder.home !== 'deceased' && (!!state.elder.visit || elderLodges(state))
+  state.elder.home !== 'deceased' && (!!state.elder.visit || elderLodges(state) || state.hours < state.elder.adviceUntil)
 export const elderLodges = (state: GameState) => state.elder.home === 'resident' || state.elder.home === 'winter'
 
 export function availableElderVisit(state: GameState): ElderVisit | undefined {
   const elder = state.elder
   const year = settlementYear(state.hours)
   if (elder.home === 'deceased') return
-  if (!elder.introduced && state.hours >= 32) return 'intro'
+  if (!elder.introduced && state.hours >= arrival) return 'intro'
   if (!elder.introduced) return
   if (year >= 2 && !elder.endorsed) return 'endorse'
   if (year >= 4 && elder.decisionYear < year && ['alone', 'distance'].includes(elder.home)) return 'request'
   if (year !== 1) return
-  if (!elder.rainAdvice && weatherAt(state.hours + 9) === 'rain') return 'rain'
   if (!elder.coldAdvice && (seasonAt(state.hours) === 'Осінь' || seasonAt(state.hours + 168) === 'Зима')) return 'cold'
   if (!elder.helped && (state.stock.salt === 0 || foodCount(state.stock) <= 2)) return 'help'
+  if (!elder.rainAdvice && weatherAt(state.hours + 9) === 'rain') return 'rain'
 }
 
 export function updateElder(state: GameState, notify: (message: string) => void) {
@@ -71,11 +84,13 @@ export function updateElder(state: GameState, notify: (message: string) => void)
     writeChronicle(state, 'Дід відійшов у колі родини.')
     notify('Дід тихо відійшов у колі родини. У календарі з’явилися поминки.')
   }
+  // Re-evaluate seasonal advice so an old warning cannot block the next visit.
+  if (elder.visit && ['rain', 'cold', 'help'].includes(elder.visit) && elder.visit !== availableElderVisit(state)) delete elder.visit
   if (!elder.visit) {
     const visit = availableElderVisit(state)
     if (visit) {
       elder.visit = visit
-      notify('Дід біля вогнища. Торкніться його, щоб поговорити.')
+      if (visit !== 'intro') notify('Дід біля вогнища. Торкніться його, щоб поговорити.')
     }
   }
 }
@@ -93,7 +108,7 @@ const winterStores = { wood: 3, flour: 2 }
 export function elderCard(state: GameState, compromise = false): { text: string; choices: { id: string; label: string; disabled?: boolean; hint?: string }[] } {
   const { visit, helped, home, taughtChildren } = state.elder
   switch (visit) {
-    case 'intro': return { text: '«Я тут змалку. Поки хата не зведена, бережи вогонь і тримай запас біля намету. А як щось треба — кажи».',
+    case 'intro': return { text: '«Здоров будь, вояче! А пам’ятаєш, як ми з тобою стрілися дорогою з села? От і та вільна поляна, про яку я тобі казав. Тут, на Верховині, високо над селом, ні панщина, ні податки не дістануть. Добре місце почати життя по службі.\n\nДо вечірнього холоду нарубай дров і колод. Ватру бережи. З колод постав курінь, укрий його хмизом, а там і за зруб візьмемося».',
       choices: [{ id: 'listen', label: 'Подякувати за пораду' }] }
     case 'rain': return { text: '«Хмара за Чорногорою важка. До зливи підтягни розтяжки й забери борошно під накриття».',
       choices: [{ id: 'listen', label: 'Запам’ятати пораду про зливу' }] }
@@ -118,7 +133,11 @@ export function elderCard(state: GameState, compromise = false): { text: string;
         { id: 'decline', label: 'Відмовити · −5 Честь, −4 настрій' },
       ] }
   }
-  return { text: home === 'winter' ? '«Дякую, що дав місце біля печі. Як стежки відтануть, піду до своєї хатини».'
+  if (state.hours < state.elder.adviceUntil) return {
+    text: '«Вибери себе внизу й торкнися дерева. З двох колод постав каркас куреня, а з кущів набери три в’язки хмизу на покрівлю. Лишиться колода — постав її для рубання. На ній і наколеш дров».',
+    choices: [],
+  }
+  return { text: home === 'winter' ? '«Дякую, що дав місце біля печі. Як стежки відтануть, піду до своєї хати».'
     : taughtChildren ? '«Діти вже знають, як вернутися додому в тумані. Скоро я навчу їх і коляд».'
     : '«Добре тут у вас. Як діти підростуть, покажу їм стежки й навчу наших коляд».', choices: [] }
 }
@@ -130,7 +149,11 @@ export function answerElder(state: GameState, id: string) {
   if (!elder.visit || !option || option.disabled) return false
   const visit = elder.visit
   switch (visit) {
-    case 'intro': elder.introduced = true; state.honor++; break
+    case 'intro':
+      elder.introduced = true
+      elder.adviceUntil = state.hours + 6
+      state.honor++
+      break
     case 'rain': elder.rainAdvice = true; break
     case 'cold': elder.coldAdvice = true; break
     case 'help':

@@ -2,7 +2,7 @@ import './style.css'
 import { GameAudio } from './core/audio'
 import { seasonAt } from './core/calendar'
 import { createLoop, order } from './core/game'
-import { decode, load, save, saveTitle } from './core/saves'
+import { clearAutosave, decode, load, save, saveTitle } from './core/saves'
 import { newGame, type GameState } from './core/state'
 import { dayPartHours, weatherAt } from './core/weather'
 import { Scene } from './render/scene'
@@ -10,7 +10,7 @@ import { SpriteLibrary } from './render/sprites'
 import { actions, sitePosition } from './systems/actions'
 import { gateOpen } from './systems/animals'
 import { hasInterior } from './systems/construction'
-import { interiorTargetAvailable, isInteriorTarget, roomLevel } from './systems/interior'
+import { activeWeaving, interiorTargetAvailable, isInteriorTarget, roomLevel } from './systems/interior'
 import { away, barter, buyAnimal, departForFair, inviteMerchant, openMarket, trade } from './systems/market'
 import { answerElder, debugElderVisit } from './systems/elder'
 import { answerEvent, previewFeast } from './systems/community'
@@ -44,8 +44,15 @@ async function start(root: HTMLElement) {
   }
 
   let storageWarning = false
+  let uiTime = 0
+  let session = 0
+  let skipElapsed = true
   let scene: Scene | undefined
   const library = new SpriteLibrary()
+  const campReady = Promise.all([
+    library.imageUrl('elder_portrait'), library.imageUrl('card_frame_parchment_vertical'),
+    library.preload(['elder_idle', 'hero_daily_full', 'campfire', 'tent_military']),
+  ])
   const audio = new GameAudio()
   const loop = createLoop(message => hud.notify(message), action => {
     if (action === 'chop') audio.play('fall')
@@ -88,13 +95,16 @@ async function start(root: HTMLElement) {
     hud.updated(state)
   }
   function replace(next: GameState) {
+    session++
     state = next
     hasGame = true
+    uiTime = 0
+    skipElapsed = true
     loop.reset()
-    interior(false)
-    scene?.reset(state.hero.position)
     hud.resetSession()
-    hud.updated(state)
+    scene?.reset(state)
+    interior(false)
+    audio.reset(state.settings)
     autosave()
   }
 
@@ -184,7 +194,7 @@ async function start(root: HTMLElement) {
   const hud = new Hud(root, {
     state: () => state,
     visualSeason: () => scene?.season ?? seasonAt(state.hours),
-    speed: value => { state.speed = value; hud.updated(state) },
+    speed: value => { state.speed = value; changed() },
     target,
     toggleGate,
     table() {
@@ -194,7 +204,7 @@ async function start(root: HTMLElement) {
       autosave()
     },
     toggleLoom() {
-      if (roomLevel(state) !== 2 || !state.furnishings.loom ||
+      if (roomLevel(state) !== 2 || !state.furnishings.loom || activeWeaving(state) ||
         state.hero.queue.some(job => job.action === 'weave' || job.action === 'weaveRug')) return
       state.furnishings.loomDeployed = !state.furnishings.loomDeployed
       if (hud.target === 'loom') hud.openTarget('furnish')
@@ -253,7 +263,7 @@ async function start(root: HTMLElement) {
       if (!answerEvent(state, id, key, choice)) return
       audio.play('feast')
       hud.dismissGuest()
-      changed('Рішення збережено в календарі.')
+      changed(key.startsWith('preview-') ? 'Перегляд завершено.' : 'Рішення збережено в календарі.')
     },
     debug(event) {
       if (event === 'elder') {
@@ -300,9 +310,12 @@ async function start(root: HTMLElement) {
       } catch { hud.notify('Не вдалося прочитати збереження.') }
     },
     async import(file) {
+      const current = ++session
       try {
-        if (file.size > 1_000_000) throw new Error('Файл завеликий для збереження гри.')
-        replace(decode(await file.text()))
+        if (file.size > 8_000_000) throw new Error('Файл завеликий для збереження гри.')
+        const json = await file.text()
+        if (session !== current) return
+        replace(decode(json))
         hud.notify('Поступ відновлено з файлу JSON.')
       } catch { hud.notify('Не вдалося відкрити файл збереження. Перевірте формат і версію гри.') }
     },
@@ -315,7 +328,11 @@ async function start(root: HTMLElement) {
       autosave()
     },
     wildlifeSeen: autosave,
-    newGame: (name, preferred) => replace(newGame(name, preferred)),
+    newGame(name, preferred) {
+      const next = newGame(name, preferred)
+      try { clearAutosave() } catch { /* autosave reports unavailable storage */ }
+      replace(next)
+    },
     familyChanged: () => changed(),
     settings(settings) {
       Object.assign(state.settings, settings)
@@ -327,14 +344,14 @@ async function start(root: HTMLElement) {
       const message = succeed(state)
       if (!message) return
       loop.reset()
-      scene?.reset(state.hero.position)
+      scene?.reset(state)
       audio.play('feast')
       changed(message)
     },
   }, library)
 
-  hud.updated(state)
   if (!hasGame) hud.startGame(true)
+  hud.updated(state)
   if (startupNotice) hud.notify(startupNotice)
   try { scene = await Scene.create(hud.field, target, moveHero, library, seasonAt(state.hours)) }
   catch (error) {
@@ -343,26 +360,30 @@ async function start(root: HTMLElement) {
     return
   }
   const view = scene
-  view.reset(state.hero.position)
+  await campReady
+  view.reset(state)
   view.interior(indoors)
   view.yardSwap(swapping, selectedProp)
-  let uiTime = 0
   view.app.ticker.add(ticker => {
-    const elapsed = Math.min(ticker.elapsedMS / 1000, .25)
+    const elapsed = skipElapsed || document.hidden ? 0 : Math.min(ticker.elapsedMS / 1000, .25)
+    skipElapsed = false
     const generation = state.dynasty.generation
-    if (hasGame && !hud.dialogOpen) loop.advance(state, elapsed, indoors)
+    if (hasGame && hud.effectiveSpeed) loop.advance(state, elapsed, indoors)
     if (state.dynasty.generation !== generation) {
-      view.reset(state.hero.position)
+      view.reset(state)
       audio.play('feast')
       autosave()
     }
-    if (hasGame && hud.showWildlifeEncounter()) autosave()
-    view.render(state, elapsed, hud.selected, hud.target, hud.eventOpen, loop.moving, hud.atmospherePreview)
+    if (hasGame && !document.hidden && !hud.dialogOpen) {
+      if (hud.showWildlifeEncounter()) autosave()
+      else if (state.elder.visit === 'intro') hud.showElder()
+    }
+    view.render(state, elapsed, hud.selected, hud.target, hud.eventOpen, loop.moving, hud.atmospherePreview, hud.effectiveSpeed)
     const preview = hud.atmospherePreview
     const activity = loop.activity
     audio.update(state, indoors, preview.weather ?? weatherAt(state.hours, view.season),
       preview.time ? dayPartHours[preview.time] : state.hours % 24, activity.walking && !indoors, activity.working,
-      !state.speed || hud.dialogOpen)
+      !hasGame || !hud.effectiveSpeed)
     uiTime += elapsed
     if (uiTime >= .16) {
       uiTime = 0
@@ -375,6 +396,8 @@ async function start(root: HTMLElement) {
   }, 15_000)
   window.addEventListener('pagehide', autosave)
   document.addEventListener('visibilitychange', () => {
+    skipElapsed = true
+    hud.updated(state)
     audio.setMix(state.settings)
     if (document.visibilityState === 'hidden') autosave()
   })

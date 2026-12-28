@@ -17,7 +17,7 @@ export const speeds: Speed[] = [0, 1, 2, 4]
 
 export interface GameState {
   version: 6
-  settings: { muted: boolean; volume: number; contrast: number; goalCollapsed: boolean }
+  settings: { muted: boolean; volume: number; contrast: number; sharpness: number; goalCollapsed: boolean }
   dynasty: Dynasty
   chronicle: ChronicleEntry[]
   survival: {
@@ -65,7 +65,7 @@ export function newGame(name?: string, preferred: FamilyNames = { spouse: '', da
   const hero = startingPerson(name)
   return {
     version: 6,
-    settings: { muted: false, volume: .55, contrast: .18, goalCollapsed: false },
+    settings: { muted: false, volume: .55, contrast: .18, sharpness: .65, goalCollapsed: false },
     dynasty: newDynasty(),
     chronicle: [{ at: 8, text: `${hero.name} оселився біля потічка. Тут почалася історія роду.` }],
     survival: { damage: {}, spoilage: {}, unfed: false, toolQuality: 1, toolWear: 0, forgeHours: 0, smokeHours: 0 },
@@ -75,7 +75,7 @@ export function newGame(name?: string, preferred: FamilyNames = { spouse: '', da
     honor: 0,
     stock: { ...startingGoods },
     hero,
-    family: { preferred, children: [], celebrationUntil: 0 },
+    family: { preferred: structuredClone(preferred), children: [], celebrationUntil: 0 },
     community: startingCommunity(),
     elder: startingElder(),
     market: startingMarket(),

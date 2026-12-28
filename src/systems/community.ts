@@ -171,14 +171,16 @@ export function answerEvent(state: GameState, id: CommunityEvent, key: string, a
   const index = pending.findIndex(entry => entry.id === id && entry.key === key)
   const option = eventOptions(state, id).find(choice => choice.id === answer)
   if (index < 0 || !option || option.disabled) return false
+  if (key.startsWith('preview-')) {
+    pending.splice(index, 1)
+    return true
+  }
   transfer(state.stock, option.cost ?? {}, -1)
   transfer(state.stock, option.reward ?? {})
   state.honor = Math.max(-100, state.honor + option.honor)
   changeMood(state, option.mood)
-  if (!key.startsWith('preview-')) {
-    decisions[id] = { key, choice: answer, at: state.hours }
-    writeChronicle(state, `${eventTitle(state, id, key)} · ${option.label}.`)
-  }
+  decisions[id] = { key, choice: answer, at: state.hours }
+  writeChronicle(state, `${eventTitle(state, id, key)} · ${option.label}.`)
   pending.splice(index, 1)
   if (seasonalFeasts.some(feast => feast === id) || id === 'wedding' || id === 'christening') {
     state.family.celebrationUntil = Math.max(state.family.celebrationUntil, state.hours + 24)
@@ -242,5 +244,9 @@ export function previewFeast(state: GameState, id: SeasonalFeast) {
   const key = `preview-${++state.community.previewCount}`
   queueEvent(state, id, key)
   return key
+}
+
+export function clearPreviews(state: GameState) {
+  state.community.pending = state.community.pending.filter(event => !event.key.startsWith('preview-'))
 }
 import { writeChronicle } from '../core/chronicle'

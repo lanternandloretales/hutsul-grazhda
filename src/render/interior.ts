@@ -2,7 +2,7 @@ import { Container, Sprite } from 'pixi.js'
 import type { GameState } from '../core/state'
 import { tableFoods } from '../entities/inventory'
 import { catActivity } from '../systems/animals'
-import { activeWeaving, hasGear, loomReady, roomLevel, showCradle, type InteriorTarget } from '../systems/interior'
+import { activeWeaving, hasGear, isFurnishingAction, loomReady, roomLevel, showCradle, type furnishingPlans, type InteriorTarget } from '../systems/interior'
 import type { Point } from '../world/map'
 import { itemArt } from './itemArt'
 import type { SpriteKey } from './assetPaths'
@@ -35,6 +35,14 @@ const furnishings = {
 const clickable: InteriorTarget[] = ['stove', 'bed', 'table', 'chest', 'wheel', 'loom']
 const roomTargets = [...clickable, 'elder' as const]
 const floorDepth = (baseY: number) => 10 + baseY
+const crafted = {
+  craftTable: 'table_lvl1_empty', upgradeTable: 'table_lvl2_empty', upgradeBed: 'bed_lvl2',
+  craftChest: 'chest_lvl1_closed', upgradeChest: 'chest_lvl2_closed',
+  craftMysnyk: 'mysnyk_lvl1', upgradeMysnyk: 'mysnyk_lvl2',
+  craftWheel: 'spinning_wheel', craftZherdka: 'zherdka', craftLoom: 'loom_empty',
+  buyPokut: 'pokut', buyRug: 'interior_rug', weaveRug: 'interior_rug',
+  buyGear: 'hutsul_gear_rack', craftCradle: 'cradle',
+} as const satisfies Record<keyof typeof furnishingPlans, SpriteKey>
 
 export class InteriorView {
   readonly root = new Container({ sortableChildren: true, visible: false })
@@ -43,6 +51,8 @@ export class InteriorView {
   constructor(private readonly library: SpriteLibrary) {}
 
   render(state: GameState, width: number, height: number, target: string | undefined, festive: boolean) {
+    const job = state.hero.queue[0]
+    if (job && isFurnishingAction(job.action)) this.library.get(crafted[job.action], true)
     const compact = width <= 900 || height <= 520
     const top = width <= 720 ? 108 : compact ? 63 : 78
     const bottom = width <= 520 ? 134 : compact ? 87 : 118
@@ -64,7 +74,7 @@ export class InteriorView {
     this.floorPiece('bed', `bed_lvl${owned.bed}`)
     this.floorPiece('stove', `stove_lvl${state.stoveLevel}_${state.stoveHours > 0 ? 'lit' : 'off'}`)
     this.floorPiece('chest', `chest_lvl${owned.chest === 2 ? 2 : 1}_${target === 'chest' ? 'open' : 'closed'}`, !!owned.chest)
-    this.floorPiece('table', owned.table === 2 ? 'table_lvl2_empty' : 'table_lvl1_empty', !!owned.table)
+    this.floorPiece('table', owned.table === 2 ? crafted.upgradeTable : crafted.craftTable, !!owned.table)
     this.floorPiece('wheel', 'spinning_wheel', !!owned.wheel)
     this.floorPiece('loom', activeWeaving(state) ? 'loom_weaving' : 'loom_empty', loomReady(state))
     this.floorPiece('cradle', 'cradle', showCradle(state))
@@ -79,7 +89,6 @@ export class InteriorView {
         !!table?.visible && state.tableSet && position >= 0)
     }
 
-    const job = state.hero.queue[0]
     const furniture = job && job.progress > 0 && (job.action === 'weaveRug' ? 'loom' : clickable.find(id => id === job.target))
     const heroX = furniture === 'stove' ? furnishings.stove[0] - 43 : furniture ? furnishings[furniture][0] + 28 : 511
     const heroY = furniture ? furnishings[furniture][1] + 13 : 327

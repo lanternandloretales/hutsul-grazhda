@@ -5,6 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "test": "vitest run",
+    "test:browser": "node tests/browser.mjs",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview"
   },

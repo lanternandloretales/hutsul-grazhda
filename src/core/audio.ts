@@ -20,6 +20,21 @@ export class GameAudio {
   private nextMove = 0
   private nextWork = 0
   private levels: Record<Layer, number> = { stream: -1, wind: -1, rain: -1, night: -1 }
+  private effects = new Set<AudioScheduledSourceNode>()
+
+  reset(settings: GameState['settings']) {
+    for (const source of this.effects) source.stop()
+    this.effects.clear()
+    this.windPhase = this.nextCrackle = this.nextChirp = this.nextMove = this.nextWork = 0
+    if (this.context && this.layers) {
+      const now = this.context.currentTime
+      for (const key of Object.keys(this.layers) as Layer[]) {
+        this.layers[key].gain.cancelScheduledValues(now).setValueAtTime(0, now)
+        this.levels[key] = -1
+      }
+    }
+    this.setMix(settings)
+  }
 
   unlock() {
     try {
@@ -166,7 +181,8 @@ export class GameAudio {
     source.buffer = this.noise!
     const gain = this.envelope(duration, volume, delay)
     source.connect(filter).connect(gain)
-    source.onended = () => { source.disconnect(); filter.disconnect(); gain.disconnect() }
+    this.effects.add(source)
+    source.onended = () => { this.effects.delete(source); source.disconnect(); filter.disconnect(); gain.disconnect() }
     source.start(context.currentTime + delay, Math.random() * 2, duration)
   }
 
@@ -179,7 +195,8 @@ export class GameAudio {
     oscillator.frequency.exponentialRampToValueAtTime(end, start + duration)
     const gain = this.envelope(duration, volume, delay)
     oscillator.connect(gain)
-    oscillator.onended = () => { oscillator.disconnect(); gain.disconnect() }
+    this.effects.add(oscillator)
+    oscillator.onended = () => { this.effects.delete(oscillator); oscillator.disconnect(); gain.disconnect() }
     oscillator.start(start)
     oscillator.stop(start + duration)
   }

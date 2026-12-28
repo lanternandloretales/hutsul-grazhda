@@ -80,7 +80,7 @@ export function updateSurvival(state: GameState, hour: number, notify: (message:
   }
   const indoors = hasInterior(state.plots.cabin.stage)
   const heat = indoors ? 'stoveHours' : 'fireHours'
-  if (state[heat] < .05 && hour % 4 === 0) {
+  if (state[heat] <= 1 / 60 + 1e-8) {
     const fuel = state.stock.wood > 0 ? 'wood' : state.stock.brush > 0 ? 'brush' : undefined
     if (fuel) {
       state.stock[fuel]--

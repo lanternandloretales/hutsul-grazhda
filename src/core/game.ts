@@ -76,7 +76,8 @@ function followPath(position: Point, path: Point[], stride: number): boolean {
   if (!next) return true
   const remaining = distance(position, next)
   if (remaining <= stride) {
-    Object.assign(position, next)
+    position.x = next.x
+    position.y = next.y
     path.shift()
     return path.length === 0
   }
@@ -100,6 +101,9 @@ export function createLoop(notify: Notice, onFinish: (action: ActionKey) => void
       activity.walking = false
       activity.working = undefined
       heroPath.destination = guestPath.destination = undefined
+      heroPath.job = undefined
+      heroPath.path = []
+      guestPath.path = []
     },
     move(state: GameState, destination: Point, painted: boolean) {
       const path = walkPath(state, destination, painted)
@@ -117,6 +121,7 @@ export function createLoop(notify: Notice, onFinish: (action: ActionKey) => void
         remainder = Math.max(0, remainder - step)
         tick(state, heroPath, guestPath, manualPath, notify, activity, indoors, onFinish)
       }
+      if (state.wildlifeEncounter) remainder = 0
     },
     waitUntil(state: GameState, hours: number, indoors = false) {
       while (state.hours + 1e-8 < hours && !state.wildlifeEncounter) {
@@ -137,6 +142,7 @@ function tick(state: GameState, heroPath: WorkMovement, guestPath: Movement, man
   const night = isNight(state.hours)
   if (night !== wasNight) state.gateOverride = null
   const currentHour = Math.floor(hour)
+  if (currentHour !== previousHour || (!state.elder.introduced && !state.elder.visit)) updateElder(state, notify)
   if (currentHour !== previousHour) {
     const encounter = wildlifeEncounterAtHour(state, currentHour)
     if (encounter) {
@@ -145,7 +151,6 @@ function tick(state: GameState, heroPath: WorkMovement, guestPath: Movement, man
         `${wildlifeEvents[encounter.kind].title} · втрачено ${livestockOffers[encounter.lost].resident.toLowerCase()}.`)
     }
     if (currentHour === 0 && seasonAt(previousTime) !== seasonAt(state.hours)) regrowForest(state)
-    updateElder(state, notify)
     if (currentHour === 8) updateCommunity(state, notify)
     updateSurvival(state, currentHour, notify)
     hourlyPayroll(state, notify)

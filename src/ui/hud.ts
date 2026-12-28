@@ -3,7 +3,7 @@ import type { Effect } from '../core/audio'
 import { writeChronicle } from '../core/chronicle'
 import { exportSave, saveIds, saveTitle, slotDescription, type SaveId } from '../core/saves'
 import type { GameState, Speed } from '../core/state'
-import { dayPartHours, dayParts, previewWeather, weatherAt, weatherNames, type AtmospherePreview } from '../core/weather'
+import { dayParts, previewWeather, weatherAt, weatherNames, type AtmospherePreview } from '../core/weather'
 import { dialect, foodCount, goods, tableFoods, type Good } from '../entities/inventory'
 import { brides, isBride, suggestedName, type BrideId, type FamilyEvent } from '../entities/family'
 import { contractKeys, contracts, duties, dutyKeys, paths, rank, traitPair, traits, wageGoods,
@@ -16,10 +16,10 @@ import { elderAsset, heiress, heroAsset, spouseAsset, treeName } from '../render
 import { actionPrice, actions, blocked, food, getCost, siteActions, treeIndex, type ActionKey } from '../systems/actions'
 import { gateOpen, isLivestockAction, livestockActions, livestockOffers, type LivestockAction } from '../systems/animals'
 import { buildings, buildingStage, constructionLock, dwelling, dwellingPhase, hasInterior, hasShelter, hayCapacity, stageHints } from '../systems/construction'
-import { interiorTargetAvailable, interiorTargets, roomLevel, stoveNames, type InteriorTarget } from '../systems/interior'
+import { activeWeaving, interiorTargetAvailable, interiorTargets, roomLevel, stoveNames, type InteriorTarget } from '../systems/interior'
 import { animalBlock, animalPrice, away, barterCost, fairAnimals, fairTravelHours, marketGoods, marketPrice, offersAt, openMarket,
   travelers, type Deal, type MarketGood, type MarketSource, type Traveler } from '../systems/market'
-import { communityEvents, eventCard, eventEffects, eventOptions, eventTitle, nextFeasts, queueEvent, seasonalFeasts,
+import { clearPreviews, communityEvents, eventCard, eventEffects, eventOptions, eventTitle, nextFeasts, queueEvent, seasonalFeasts,
   type CommunityEvent, type SeasonalFeast } from '../systems/community'
 import { elderCard, elderPresent } from '../systems/elder'
 import { birth, canBirth, canSucceed, childAge, choosePath, heirEligible, heroAge, hire, marryChild, prioritize, requestDuty } from '../systems/dynasty'
@@ -181,6 +181,7 @@ export class Hud {
   private bookTail?: GameState['chronicle'][number]
   private bookMarkup = ''
   private lastSpeed?: Speed
+  private resumeSpeed: Speed = 1
   private lastQueue = ''
   private lastStatus = ''
   private notices = 0
@@ -264,16 +265,18 @@ export class Hud {
       if (file) void this.callbacks.import(file)
     })
     this.guest.addEventListener('cancel', event => {
-      if (this.guest.dataset.event !== 'wildlife') return
       event.preventDefault()
-      this.dismissWildlife()
+      this.closeStory()
     })
+    const dialogs = new MutationObserver(() => this.updateSpeed())
+    for (const dialog of root.querySelectorAll('dialog')) dialogs.observe(dialog, { attributeFilter: ['open'] })
     root.addEventListener('click', event => this.onClick(event))
     this.panel.addEventListener('input', event => {
       const control = event.target
       if (!(control instanceof HTMLInputElement)) return
       if (control.dataset.setting === 'volume') this.callbacks.settings({ volume: Number(control.value) / 100 })
       if (control.dataset.setting === 'contrast') this.callbacks.settings({ contrast: Number(control.value) / 100 })
+      if (control.dataset.setting === 'sharpness') this.callbacks.settings({ sharpness: Number(control.value) / 100 })
     })
     this.panel.addEventListener('change', event => {
       const control = event.target
@@ -305,8 +308,12 @@ export class Hud {
     })
     document.addEventListener('keydown', event => {
       if (event.key === 'Escape') {
-        if (this.activeTip) this.closeTip()
-        else if (!this.guest.open && !this.names.open) this.closePanel()
+        if (this.activeTip) { event.preventDefault(); this.closeTip() }
+        else if (!this.dialogOpen) this.closePanel()
+      } else if (event.code === 'Space' && !this.dialogOpen && !event.altKey && !event.ctrlKey && !event.metaKey &&
+        !(event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable]'))) {
+        event.preventDefault()
+        if (!event.repeat) this.callbacks.speed(this.callbacks.state().speed ? 0 : this.resumeSpeed)
       }
     })
     window.addEventListener('resize', () => this.closeTip())
@@ -314,6 +321,20 @@ export class Hud {
 
   get field() { return this.get<HTMLElement>('[data-field]') }
   get dialogOpen() { return this.guest.open || this.names.open }
+  get effectiveSpeed(): Speed {
+    const state = this.callbacks.state()
+    return document.hidden || this.dialogOpen || state.wildlifeEncounter ? 0 : state.speed
+  }
+
+  private updateSpeed() {
+    const speed = this.effectiveSpeed
+    if (speed === this.lastSpeed) return
+    this.lastSpeed = speed
+    if (speed) this.resumeSpeed = speed
+    for (const button of this.root.querySelectorAll<HTMLButtonElement>('[data-speed]')) {
+      button.setAttribute('aria-pressed', String(Number(button.dataset.speed) === speed))
+    }
+  }
   get eventOpen() {
     return this.marketView === 'fair' && this.menu === 'travel' && openMarket(this.callbacks.state(), 'fair')
       || this.guest.open && ['courtship', 'celebration'].includes(this.guest.dataset.event ?? '')
@@ -326,12 +347,11 @@ export class Hud {
     const season = this.callbacks.visualSeason()
     const preview = this.atmospherePreview
     const weather = preview.weather ?? weatherAt(state.hours, season)
-    const previewHour = preview.time ? dayPartHours[preview.time] : undefined
     this.set('[data-date]', date.date)
     this.set('[data-season]', season)
     this.set('[data-weather]', weatherNames[weather])
-    this.set('[data-time]', previewHour === undefined ? date.time : `${String(previewHour).padStart(2, '0')}:00`)
-    this.set('[data-sun]', (previewHour === undefined ? date.night : preview.time === 'night') ? '☾' : '☀')
+    this.set('[data-time]', date.time)
+    this.set('[data-sun]', date.night ? '☾' : '☀')
     const florins = Math.floor(state.money / 60)
     this.set('[data-money]', `${florins ? `${florins} р. ` : ''}${fmt.format(state.money % 60)} кр.`)
     this.library.show(this.get('.holding.money .holding-icon'), state.money >= 60 ? 'item_florins'
@@ -365,10 +385,7 @@ export class Hud {
       this.library.show(image, spouseAsset(state, 'portrait', this.eventOpen, season))
     }
     this.card.setAttribute('aria-label', `Вибрати героя (${state.hero.name})`)
-    if (this.lastSpeed !== state.speed) {
-      this.lastSpeed = state.speed
-      for (const button of this.root.querySelectorAll<HTMLButtonElement>('[data-speed]')) button.setAttribute('aria-pressed', String(Number(button.dataset.speed) === state.speed))
-    }
+    this.updateSpeed()
     for (const key of Object.keys(needs) as Need[]) {
       const row = this.get<HTMLElement>(`[data-need="${key}"]`)
       const value = Math.round(key === 'rest' ? 100 - state.hero.needs.rest : state.hero.needs[key])
@@ -394,7 +411,7 @@ export class Hud {
   private updateSettings(state: GameState) {
     if (this.menu !== 'settings') return
     for (const slider of this.panel.querySelectorAll<HTMLInputElement>('input[data-setting]')) {
-      const key = slider.dataset.setting as 'volume' | 'contrast'
+      const key = slider.dataset.setting as 'volume' | 'contrast' | 'sharpness'
       const value = Math.round(state.settings[key] * 100)
       if (slider.valueAsNumber !== value) slider.value = String(value)
       this.set(`[data-setting-value="${key}"]`, `${value}%`)
@@ -425,12 +442,27 @@ export class Hud {
   }
 
   resetSession() {
+    delete this.atmospherePreview.time
+    delete this.atmospherePreview.weather
+    delete this.atmospherePreview.season
+    this.resumeSpeed = this.callbacks.state().speed || 1
+    this.lastSpeed = undefined
+    this.selected = this.weddingNaming = false
+    this.card.setAttribute('aria-pressed', 'false')
+    this.debugFeast = 'christmas'
+    this.toast.hidden = true
+    this.notices++
+    this.panelMarkup = this.bookMarkup = ''
+    this.panel.replaceChildren()
+    this.panel.scrollTop = 0
     this.showEmpty = false
     this.barterGive = this.barterTake = undefined
     this.barterAmount = 1
     this.wage.clear()
     delete this.bookTail
     this.dismissGuest()
+    this.guest.replaceChildren()
+    delete this.guest.dataset.event
     this.names.close()
     this.closePanel()
   }
@@ -461,6 +493,15 @@ export class Hud {
   }
 
   dismissGuest() { if (this.guest.open) this.guest.close() }
+
+  private closeStory() {
+    if (this.guest.dataset.event === 'wildlife') this.dismissWildlife()
+    else if (this.guest.dataset.event === 'elder' && this.callbacks.state().elder.visit === 'intro') this.callbacks.elder('listen')
+    else {
+      clearPreviews(this.callbacks.state())
+      this.dismissGuest()
+    }
+  }
 
   showElder(compromise = false) {
     const state = this.callbacks.state()
@@ -497,6 +538,7 @@ export class Hud {
       </div></article>`
     this.library.paint(this.guest)
     this.guest.showModal()
+    this.guest.scrollTop = 0
   }
 
   showWildlifeEncounter() {
@@ -747,7 +789,7 @@ export class Hud {
 
   private loomControl(state: GameState) {
     if (roomLevel(state) !== 2 || !state.furnishings.loom) return ''
-    const working = state.hero.queue.some(job => job.action === 'weave' || job.action === 'weaveRug')
+    const working = activeWeaving(state) || state.hero.queue.some(job => job.action === 'weave' || job.action === 'weaveRug')
     return button(state.furnishings.loomDeployed ? 'Сховати в комору' : 'Розкласти кросна', 'data-toggle-loom', working)
   }
 
@@ -763,6 +805,8 @@ export class Hud {
         <input id="sound-volume" type="range" min="0" max="100" step="1" data-setting="volume">
         <label for="map-contrast">Контраст <output data-setting-value="contrast"></output></label>
         <input id="map-contrast" type="range" min="0" max="40" step="1" data-setting="contrast">
+        <label for="map-sharpness">Різкість фону <output data-setting-value="sharpness"></output></label>
+        <input id="map-sharpness" type="range" min="0" max="100" step="1" data-setting="sharpness">
       </fieldset><fieldset class="atmosphere-settings">
         <legend>Тест атмосфери</legend>
         ${select('season', 'Сезон', seasons.map(season => [season, season]))}
@@ -1052,9 +1096,6 @@ export class Hud {
     else if ('goalToggle' in d) this.callbacks.settings({ goalCollapsed: !state.settings.goalCollapsed })
     else if (d.light) {
       this.atmospherePreview.time = d.light === 'auto' ? undefined : d.light as keyof typeof dayParts
-      if (d.light !== 'auto') this.atmospherePreview.weather = 'clear'
-      const weather = this.panel.querySelector<HTMLSelectElement>('[data-preview="weather"]')
-      if (weather) weather.value = this.atmospherePreview.weather ?? ''
       this.updated(state)
     }
     else if ('openHousehold' in d) {
@@ -1169,7 +1210,7 @@ export class Hud {
     else if (d.reply) this.callbacks.guest(d.reply as Reply)
     else if ('dismissWildlife' in d) this.dismissWildlife()
     else if ('dismissRotate' in d) this.get('[data-rotate]').hidden = true
-    else if ('closeGuest' in d) this.dismissGuest()
+    else if ('closeGuest' in d) this.closeStory()
   }
 
   private showQueue() {

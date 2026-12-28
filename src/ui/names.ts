@@ -17,7 +17,10 @@ export class NameDialog {
     dialog.innerHTML = `<form class="name-form parchment"></form>
       ${presets('hero-names', heroNames)}${presets('women-names', womenNames)}${presets('sons-names', sonsNames)}`
     this.form = dialog.querySelector('form')!
-    dialog.addEventListener('cancel', event => { if (this.mandatory) event.preventDefault() })
+    dialog.addEventListener('cancel', event => {
+      event.preventDefault()
+      if (!this.mandatory) this.close()
+    })
     this.form.addEventListener('submit', event => {
       event.preventDefault()
       for (const field of this.form.querySelectorAll('input')) {
@@ -53,7 +56,11 @@ export class NameDialog {
   }
 
   get open() { return this.dialog.open }
-  close() { if (this.open) this.dialog.close() }
+  close() {
+    if (this.open) this.dialog.close()
+    this.submit = undefined
+    this.form.replaceChildren()
+  }
 
   start(mandatory: boolean, saves: string, onStart: (name: string, preferred: FamilyNames) => void) {
     const children = childKinds.map(kind => `<div class="child-names">
