@@ -11,12 +11,12 @@ import type { SpriteLibrary } from '../render/sprites'
 import { heroAsset, spouseAsset, treeName } from '../render/variants'
 import { actionPrice, actions, blocked, food, getCost, needsTorch, siteActions, torchFuel, treeIndex, type ActionKey } from '../systems/actions'
 import { gateOpen, livestockActions, livestockOffers } from '../systems/animals'
-import { buildings, dwelling, dwellingPhase, hasInterior, hasShelter, hayCapacity } from '../systems/construction'
-import { interiorTargets, stoveNames } from '../systems/interior'
+import { buildings, buildingStage, constructionLock, dwelling, dwellingPhase, hasInterior, hasShelter, hayCapacity, stageHints } from '../systems/construction'
+import { interiorTargetAvailable, interiorTargets, roomLevel, stoveNames, type InteriorTarget } from '../systems/interior'
 import { marketGoods, marketPrice, type Deal, type MarketGood } from '../systems/market'
 import { replies, visitorName, type Reply } from '../systems/visitor'
 import { wildlifeEvents } from '../systems/wildlife'
-import { buildingIds, plots, type BuildingId } from '../world/map'
+import { buildingIds, plots, yardProps, type BuildingId, type YardProp } from '../world/map'
 import { NameDialog } from './names'
 
 type Menu = 'build' | 'store' | 'craft' | 'travel' | 'home' | 'family' | 'saves'
@@ -50,6 +50,21 @@ function buildingStatus(state: GameState, id: BuildingId) {
   if (id === 'haystack') return `Сіно · ${state.stock.hay} / ${hayCapacity}`
   return phase.label
 }
+function buildingTitle(state: GameState, id: BuildingId) {
+  const stage = buildingStage(state)
+  if (id === 'smokehouse' && stage < 2 && state.buildings.smokehouse < 2) return 'Сушарня-навіс'
+  if (id === 'stable' && stage < 3 && state.buildings.stable < 3) return 'Кошара'
+  if (id === 'gate' && stage < 2 && state.buildings.gate < 2) return 'Засіка й ворота'
+  if (id === 'well' && stage === 1 && state.buildings.well < 2) return 'Криниця-журавель'
+  return buildings[id].name
+}
+
+const buildPreviews = [
+  ['Зрубна колиба', 'Город'],
+  ['Крита криниця', 'Комора'],
+  ['Замкнена ґражда', 'Тепла стайня'],
+  [],
+]
 const needClass: Record<Need, string> = { satiety: 'satiety', warmth: 'warmth', rest: 'rest', health: 'health' }
 const fmt = new Intl.NumberFormat('uk-UA', { maximumFractionDigits: 2 })
 const help = (label: string, tip: string, className = '') =>
@@ -87,6 +102,9 @@ export interface HudCallbacks {
   cancel: (index: number) => void
   focus: (id: string) => void
   interior: (indoors: boolean) => void
+  toggleLoom: () => void
+  toggleSwap: () => void
+  resetYard: () => void
   save: (id: SaveId) => void
   load: (id: SaveId) => void
   import: (file: File) => Promise<void>
@@ -114,6 +132,7 @@ export class Hud {
   private lastQueue = ''
   private lastStatus = ''
   private notices = 0
+  private indoors = false
   selected = false
   target?: string
 
@@ -139,6 +158,10 @@ export class Hud {
         ${button('Надвір', 'data-outside class="wood" hidden')}
         ${button('◎', 'data-focus="hero" class="wood" aria-label="Перемістити камеру до героя"')}
         ${help('?', 'Камера: перетягніть карту мишею чи пальцем або натискайте WASD. Для наказу виберіть героя й торкніться об’єкта.', 'wood')}
+      </div>
+      <div class="yard-tools">
+        ${button('Поміняти місцями', 'data-swap class="wood" aria-pressed="false" hidden')}
+        ${button('Скинути місця', 'data-reset-yard class="wood" hidden')}
       </div>
       <aside class="work-panel parchment" data-panel aria-label="Дії й меню" hidden></aside>
       <section class="lower" aria-label="Персонажі й господарство">
@@ -212,6 +235,7 @@ export class Hud {
   }
 
   updated(state: GameState) {
+    this.get('[data-swap]').hidden = this.indoors || !yardProps.some(id => state.buildings[id] > 0)
     const date = calendar(state.hours)
     const weather = weatherAt(state.hours)
     this.set('[data-date]', date.date)
@@ -397,7 +421,8 @@ export class Hud {
     const state = this.callbacks.state()
     const { family } = state
     const marriage = event === 'spouse'
-    if (marriage ? family.spouse || !hasInterior(state.plots.cabin.stage) : !family.spouse || family.children.length >= 1000) return
+    if (marriage ? family.spouse || !hasInterior(state.plots.cabin.stage)
+      : !family.spouse || !state.furnishings.cradle || family.children.length >= 1000) return
     const bride = marriage ? family.courtship : undefined
     if (marriage && !bride) {
       this.showFair()
@@ -414,9 +439,11 @@ export class Hud {
         family.spouseType = bride
         family.courtship = undefined
         family.celebrationUntil = state.hours + 24
-        state.tableSet = true
+        state.tableSet = state.furnishings.table > 0
+        state.furnishings.pokut = 1
+        state.furnishings.rug = 1
       }
-      else if (event !== 'spouse') family.children.push({ name, kind: event })
+      else if (event !== 'spouse') family.children.push({ name, kind: event, bornAt: state.hours })
       this.callbacks.familyChanged()
     }, scene, marriage ? 'Відзначити весілля' : 'Зберегти ім’я')
     this.library.paint(this.root)
@@ -430,9 +457,18 @@ export class Hud {
   }
 
   interior(indoors: boolean) {
+    this.indoors = indoors
     this.closePanel()
     this.get('[data-outside]').hidden = !indoors
     this.set('[data-location]', indoors ? 'У хаті' : 'Подвір’я біля потічка')
+  }
+
+  yardSwap(active: boolean, selected?: YardProp) {
+    const swap = this.get<HTMLButtonElement>('[data-swap]')
+    swap.textContent = active ? 'Завершити обмін' : 'Поміняти місцями'
+    swap.setAttribute('aria-pressed', String(active))
+    this.get('[data-reset-yard]').hidden = !active
+    if (active) this.notify(selected ? `${buildings[selected].name} · торкніться іншої точки або предмета.` : 'Торкніться предмета, який хочете пересунути.')
   }
 
   refreshPanel(force = false) {
@@ -465,13 +501,14 @@ export class Hud {
     const building = Object.hasOwn(buildings, id) ? id as BuildingId : undefined
     const titles: Record<string, string> = {
       fire: 'Вогнище', tent: 'Військовий намет', bag: 'Запаси й обмін', bridge: 'Кладка біля потічка', orchard: 'Садова яблуня',
-      ...interiorTargets,
+      ...interiorTargets, furnish: 'Облаштування хати',
     }
-    const title = plot?.name ?? (building ? buildings[building].name : titles[id]
+    const title = plot?.name ?? (building ? buildingTitle(state, building) : titles[id]
       ?? (id.startsWith('bush-') ? 'Кущ афин' : id.startsWith('boulder-') ? 'Валуни' : id.startsWith('mushroom-') ? 'Білі гриби на узліссі'
         : state.trees[treeIndex(id)] === 'stump' ? 'Пень' : treeName(treeIndex(id))))
     let summary = ''
-    if (plot) summary = plotStatus(state, id)
+    if (plot) summary = (id === 'garden' && !['tilled', 'sown'].includes(state.plots.garden.stage)
+      ? constructionLock(state, 'garden') : undefined) ?? plotStatus(state, id)
     else if (building) {
       const residents = livestockActions.filter(action => livestockOffers[action].site === building && state.livestock[action] !== undefined)
       summary = [buildingStatus(state, building), ...residents.map(action => livestockOffers[action].resident)].join(' · ')
@@ -501,20 +538,40 @@ export class Hud {
         !state.tableSet && !tableFoods.some(food => state.stock[food] > 0)) : ''
     const stock = id === 'bag' ? wallet(state) : id === 'table' && state.tableSet
       ? inventory(state, tableFoods.filter(food => state.stock[food] > 0)) : ''
-    const choices = gateControl + tableControl + jobs
+    const loomControl = id === 'furnish' || id === 'loom' ? this.loomControl(state) : ''
+    const furnishingHint = id === 'furnish' && roomLevel(state) === 1 ? '<p>Кросна можна змайструвати після розбудови хати.</p>' : ''
+    const choices = gateControl + tableControl + loomControl + jobs
     return this.heading(title) + (summary ? `<p class="subtitle">${summary}</p>` : '') +
-      stock + `<div class="panel-actions">${choices || '<p>Усі роботи тут виконано.</p>'}</div>`
+      stock + `<div class="panel-actions">${choices || '<p>Усі роботи тут виконано.</p>'}</div>` + furnishingHint
+  }
+
+  private loomControl(state: GameState) {
+    if (roomLevel(state) !== 2 || !state.furnishings.loom) return ''
+    const working = state.hero.queue.some(job => job.action === 'weave' || job.action === 'weaveRug')
+    return button(state.furnishings.loomDeployed ? 'Сховати в комору' : 'Розкласти кросна', 'data-toggle-loom', working)
   }
 
   private menuMarkup(state: GameState, menu: Menu) {
     const heading = this.heading(menus[menu][1])
     switch (menu) {
-      case 'build':
-        return heading + `<div class="panel-actions">${plots.map(plot =>
-          button(`${plot.name}<small>${plotStatus(state, plot.id)}</small>`, `data-site="${plot.id}"`)).join('')}
-          ${button('Садова яблуня', 'data-site="orchard"')}
-          ${button('Кладка біля потічка<small>Водозабір · рівень 0</small>', 'data-site="bridge"')}
-          ${buildingIds.map(id => button(`${buildings[id].name}<small>${buildingStatus(state, id)}</small>`, `data-site="${id}"`)).join('')}</div>`
+      case 'build': {
+        const stage = buildingStage(state)
+        const gardenReady = stage > 0 || ['tilled', 'sown'].includes(state.plots.garden.stage)
+        const allowed = buildingIds.filter(id => {
+          const next = buildings[id].phases[state.buildings[id]]
+          return state.buildings[id] > 0 || (!!next && !constructionLock(state, next.action))
+        })
+        const hints: [string, string][] = buildPreviews[stage].map(name => [name, stageHints[stage + 1]])
+        const hayLock = constructionLock(state, 'buildHaystack')
+        const dairyLock = constructionLock(state, 'buildDairy')
+        if (stage > 0 && !state.buildings.haystack && hayLock) hints.unshift(['Стіг сіна', hayLock])
+        if (stage === 3 && !state.buildings.dairy && dairyLock) hints.unshift(['Сироварня', dairyLock])
+        return heading + `<div class="panel-actions">
+          ${button(`Головне житло<small>${stage === 0 && !dwellingPhase(state.plots.cabin.stage) ? 'Поставити лісовий курінь' : plotStatus(state, 'cabin')}</small>`, 'data-site="cabin"')}
+          ${gardenReady ? button(`Город<small>${plotStatus(state, 'garden')}</small>`, 'data-site="garden"') : ''}
+          ${allowed.map(id => button(`${buildingTitle(state, id)}<small>${buildingStatus(state, id)}</small>`, `data-site="${id}"`)).join('')}
+          ${hints.slice(0, 2).map(([name, hint]) => button(`${name}<small>${hint}</small>`, 'data-build-hint', true)).join('')}</div>`
+      }
       case 'store':
         return heading + button('До торби й обміну', 'data-site="bag"') + wallet(state) + inventory(state, Object.keys(goods) as Good[])
       case 'craft': {
@@ -523,14 +580,18 @@ export class Hud {
           ['apiary', 'Пасіка', 'honey'], ['dairy', 'Сироварня', 'cheese'], ['smokehouse', 'Сушарня', 'driedApples'],
           ['forge', 'Кузня', 'tools'],
         ]
-        if (hasInterior(state.plots.cabin.stage)) stations.push(['stove', 'Піч', 'bread'], ['wheel', 'Прядка', 'yarn'], ['loom', 'Верстат', 'lizhnyk'])
-        return heading + `<div class="inventory-grid">${stations.map(([id, title, good]) =>
+        const usable = stations.filter(([id]) => id === 'fire' || state.buildings[id as BuildingId] > 0)
+        for (const [id, title, good] of [['stove', 'Піч', 'bread'], ['wheel', 'Прядка', 'yarn'], ['loom', 'Верстат', 'lizhnyk']] as const) {
+          if (interiorTargetAvailable(state, id)) usable.push([id, title, good])
+        }
+        return heading + `<div class="inventory-grid">${usable.map(([id, title, good]) =>
           button(`${frame()}${art(icon(good)!)}<span class="slot-label">${title}</span>`, `class="square-slot" data-site="${id}"`)).join('')}</div>`
       }
       case 'travel':
         if (this.fairOpen) return this.fairMarkup(state)
         return heading + `<div class="panel-actions">${button('Подвір’я біля потічка', 'data-focus="home"')}
           ${button('Дальній ліс', 'data-focus="forest"')}${button('Верхня полонина', 'data-focus="meadow"')}
+          ${button('Садова яблуня', 'data-site="orchard"')}
           ${button('Ярмарок і вечорниці', 'data-fair')}
           ${help('Полонина', 'Високогірна лука в Карпатах.')}
           ${state.guest.phase === 'waiting' ? button('Поговорити з Петром', 'data-talk') : ''}</div>`
@@ -538,7 +599,9 @@ export class Hud {
         return heading + `<div class="panel-actions">${hasShelter(state.plots.cabin.stage)
           ? button(plotStatus(state, 'cabin'), 'data-site="cabin"') : button('Військовий намет', 'data-site="tent"')}
           ${hasInterior(state.plots.cabin.stage) ? button('Зайти до хати', 'data-inside') +
-          Object.entries(interiorTargets).map(([id, title]) => button(title, `data-site="${id}"`)).join('') : ''}</div>`
+          button('Облаштування хати', 'data-site="furnish"') +
+          Object.entries(interiorTargets).filter(([id]) => interiorTargetAvailable(state, id as InteriorTarget))
+            .map(([id, title]) => button(title, `data-site="${id}"`)).join('') : ''}</div>`
       case 'family': {
         const { spouse, spouseType, courtship, children } = state.family
         const card = (name: string, role: string, id: FamilyMember, key?: SpriteKey) =>
@@ -550,7 +613,9 @@ export class Hud {
           ${spouse ? card(spouse, `Дружина · ${brides[spouseType ?? 'carpathian'].name}`, 'spouse', spouseAsset(state, 'portrait')) : ''}
           ${children.map((child, index) => card(child.name, child.kind === 'daughter' ? 'Донька' : 'Син', index)).join('')}
           </div><div class="panel-actions">${spouse
-            ? roomForChild ? button('Народження доньки', 'data-family-event="daughter"') + button('Народження сина', 'data-family-event="son"') : ''
+            ? roomForChild ? state.furnishings.cradle
+              ? button('Народження доньки', 'data-family-event="daughter"') + button('Народження сина', 'data-family-event="son"')
+              : button('Підготувати колиску до народження дитини', 'data-site="furnish"') : ''
             : (courtship && hasInterior(state.plots.cabin.stage) ? button(`Весілля · ${brides[courtship].name}`, 'data-family-event="spouse"') : '')
               + button('Знайомства на ярмарку', 'data-fair')}</div>`
       }
@@ -634,6 +699,9 @@ export class Hud {
       }
     } else if (d.site) this.callbacks.target(d.site, true)
     else if ('toggleGate' in d) this.callbacks.toggleGate()
+    else if ('toggleLoom' in d) this.callbacks.toggleLoom()
+    else if ('swap' in d) this.callbacks.toggleSwap()
+    else if ('resetYard' in d) this.callbacks.resetYard()
     else if ('table' in d) this.callbacks.table()
     else if (d.focus) this.callbacks.focus(d.focus)
     else if ('inside' in d) this.callbacks.interior(true)

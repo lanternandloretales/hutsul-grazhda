@@ -8,7 +8,7 @@ export const tileWidth = 72
 export const tileHeight = tileWidth / Math.sqrt(3)
 const atPercent = (x: number, y: number): Point => ({ x: x * mapSize / 100, y: y * mapSize / 100 })
 export const home = atPercent(45, 55.5)
-export const heroStart = atPercent(45.1, 58)
+export const heroStart = atPercent(51, 55.3)
 export const tent = atPercent(42.5, 54)
 export const fire = atPercent(47.1, 55.3)
 export const bridge = atPercent(81.5, 79)
@@ -22,10 +22,16 @@ export const plots: Plot[] = [
   { id: 'garden', name: 'Город', use: 'garden', ...atPercent(49, 72) },
 ]
 export const trees: Point[] = [
-  atPercent(10.5, 41), atPercent(16.5, 25), atPercent(24, 24),
-  atPercent(19.3, 30), atPercent(12.5, 49.5), atPercent(14.5, 43),
-  atPercent(28.5, 31), atPercent(36.5, 20), atPercent(43, 24.5),
+  // Keep the original tree IDs for saved stumps and orders.
+  atPercent(5.5, 27), atPercent(14, 18.2), atPercent(23, 20.3),
+  atPercent(36.5, 17.3), atPercent(8.8, 39), atPercent(12.4, 44),
+  atPercent(22.1, 25), atPercent(32.1, 15.2), atPercent(43.4, 20.8),
+  atPercent(10.5, 25.4), atPercent(4.8, 35.5), atPercent(5, 47),
+  atPercent(16.8, 27.7), atPercent(18.3, 20.8), atPercent(26.8, 16.8),
+  atPercent(30, 22), atPercent(38.9, 22.8), atPercent(48.8, 19.2),
+  atPercent(20, 15.5), atPercent(46.1, 17.5),
 ]
+export const initialTreeCount = 18
 export const bushes: Point[] = [
   atPercent(36, 40), atPercent(26, 63), atPercent(64, 52),
   atPercent(6.8, 64.4), atPercent(22.2, 25.2), atPercent(15.4, 38.5),
@@ -37,6 +43,7 @@ export const orchard = atPercent(34, 68)
 export const fenceSites = [atPercent(56, 74.5), atPercent(59, 74.8), atPercent(66, 75.3), atPercent(69, 75.6)]
 
 export const buildingSites = {
+  bridge,
   well: atPercent(67, 49),
   cellar: atPercent(26, 56),
   komora: atPercent(37, 36),
@@ -45,22 +52,30 @@ export const buildingSites = {
   apiary: atPercent(25, 66),
   stable: atPercent(53, 38),
   coop: atPercent(60, 59),
-  kennel: atPercent(57, 70),
   smokehouse: atPercent(40, 63),
   carpentry: atPercent(42, 45),
   dairy: atPercent(48, 30),
   forge: atPercent(66, 61),
   banya: atPercent(72, 66),
   gate: atPercent(62, 75),
-  shrine: atPercent(41, 75),
-  mill: atPercent(47, 46),
-  cart: atPercent(53, 64),
-  chopping: atPercent(34, 42),
-  bench: atPercent(41, 51),
-  barrel: atPercent(29, 51.5),
+  kennel: atPercent(64.5, 68.5),
+  shrine: atPercent(46, 79),
+  mill: atPercent(51.4, 49),
+  cart: atPercent(55, 67.5),
+  chopping: atPercent(31, 74),
+  bench: atPercent(48, 63),
+  barrel: atPercent(29.5, 61),
 }
 export type BuildingId = keyof typeof buildingSites
 export const buildingIds = Object.keys(buildingSites) as BuildingId[]
+
+export const yardProps = ['kennel', 'shrine', 'mill', 'cart', 'chopping', 'bench', 'barrel'] as const
+export type YardProp = typeof yardProps[number]
+export const yardPropSlots = [...yardProps.map(id => buildingSites[id]), atPercent(57, 47)]
+export const defaultYardSlots = (): (YardProp | null)[] => [...yardProps, null]
+export function isYardProp(id: string): id is YardProp {
+  return yardProps.some(prop => prop === id)
+}
 
 const riverPoints = [[0, 68], [25, 77], [45, 90], [60, 94], [79, 83.5], [100, 66]]
 export function riverX(y: number) {
@@ -76,6 +91,19 @@ export function project({ x, y }: Point): Point {
   const upland = Math.max(0, 16 - y) / 16
   const hill = Math.min(1, Math.abs(x - riverX(y)) / 20)
   return { x: (x - y) * tileWidth / 2, y: (x + y) * tileHeight / 2 - upland * hill * 145 }
+}
+
+export function unproject(point: Point): Point {
+  const delta = Math.max(-mapSize, Math.min(mapSize, point.x * 2 / tileWidth))
+  let low = Math.max(0, -delta)
+  let high = Math.min(mapSize, mapSize - delta)
+  for (let i = 0; i < 18; i++) {
+    const y = (low + high) / 2
+    if (project({ x: y + delta, y }).y < point.y) low = y
+    else high = y
+  }
+  const y = (low + high) / 2
+  return { x: y + delta, y }
 }
 
 export function route(from: Point, to: Point): Point[] {

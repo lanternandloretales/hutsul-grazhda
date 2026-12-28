@@ -1,9 +1,10 @@
-import { calendar, secondsPerDay } from './calendar'
+import { calendar, seasonAt, secondsPerDay } from './calendar'
 import { weatherAt } from './weather'
 import type { GameState } from './state'
-import { actions, blocked, needsTorch, sites, torchFuel, type ActionKey } from '../systems/actions'
+import { actions, blocked, needsTorch, sitePosition, sites, torchFuel, type ActionKey } from '../systems/actions'
 import { finish, stoke } from '../systems/homestead'
-import { distance, entrance, fire, guestPlace, route, type Point } from '../world/map'
+import { distance, entrance, fire, guestPlace, heroStart, mapSize, route, trees, type Point } from '../world/map'
+import { walkPath } from '../world/navigation'
 import type { Order } from '../entities/person'
 import { isNight } from '../systems/animals'
 import { hasInterior, hasShelter } from '../systems/construction'
@@ -55,13 +56,17 @@ function walk(position: Point, destination: Point, movement: Movement, stride: n
     movement.destination = destination
     movement.path = route(position, destination)
   }
-  const next = movement.path[0]
+  return followPath(position, movement.path, stride)
+}
+
+function followPath(position: Point, path: Point[], stride: number): boolean {
+  const next = path[0]
   if (!next) return true
   const remaining = distance(position, next)
   if (remaining <= stride) {
     Object.assign(position, next)
-    movement.path.shift()
-    return movement.path.length === 0
+    path.shift()
+    return path.length === 0
   }
   position.x += (next.x - position.x) * stride / remaining
   position.y += (next.y - position.y) * stride / remaining
@@ -70,26 +75,36 @@ function walk(position: Point, destination: Point, movement: Movement, stride: n
 
 export function createLoop(notify: Notice) {
   let remainder = 0
+  let manualPath: Point[] = []
   const heroPath: Movement = { path: [] }
   const guestPath: Movement = { path: [] }
   return {
+    get moving() { return manualPath.length > 0 },
     reset() {
       remainder = 0
+      manualPath = []
       heroPath.destination = guestPath.destination = undefined
     },
+    move(state: GameState, destination: Point, painted: boolean) {
+      manualPath = walkPath(state, destination, painted)
+      heroPath.destination = undefined
+      return manualPath.at(-1)
+    },
+    stopMoving() { manualPath = [] },
     advance(state: GameState, seconds: number) {
       if (!state.speed || state.wildlifeEncounter) return
       remainder += seconds * 24 / secondsPerDay * state.speed
       while (remainder + 1e-9 >= step && !state.wildlifeEncounter) {
         remainder = Math.max(0, remainder - step)
-        tick(state, heroPath, guestPath, notify)
+        tick(state, heroPath, guestPath, manualPath, notify)
       }
     },
   }
 }
 
-function tick(state: GameState, heroPath: Movement, guestPath: Movement, notify: Notice) {
-  const previousHour = Math.floor(state.hours % 24)
+function tick(state: GameState, heroPath: Movement, guestPath: Movement, manualPath: Point[], notify: Notice) {
+  const previousTime = state.hours
+  const previousHour = Math.floor(previousTime % 24)
   const wasNight = isNight(state.hours)
   state.hours = (Math.round(state.hours * 60) + 1) / 60
   const { hero, guest } = state
@@ -100,6 +115,7 @@ function tick(state: GameState, heroPath: Movement, guestPath: Movement, notify:
   if (currentHour !== previousHour) {
     const encounter = wildlifeEncounterAtHour(state, currentHour)
     if (encounter) state.wildlifeEncounter = encounter
+    if (currentHour === 0 && seasonAt(previousTime) !== seasonAt(state.hours)) regrowForest(state)
   }
   const weather = weatherAt(state.hours)
   state.fireHours = Math.max(0, state.fireHours - step)
@@ -114,19 +130,22 @@ function tick(state: GameState, heroPath: Movement, guestPath: Movement, notify:
     }
   }
 
-  if (!hero.queue.length) {
+  const walking = manualPath.length > 0
+  if (!walking && !hero.queue.length) {
     const job = routine(state)
     if (job) hero.queue.push(job)
   }
   const job = hero.queue[0]
   let sleeping = false
   let resting = false
-  if (job) {
+  if (walking) {
+    followPath(hero.position, manualPath, step * 17)
+  } else if (job) {
     const reason = blocked(state, job.target, job.action)
     if (reason && !(job.action === 'warm' && job.progress > 0)) {
       hero.queue.shift()
       if (!job.automatic) notify(reason)
-    } else if (walk(hero.position, sites[job.target], heroPath, step * 17)) {
+    } else if (walk(hero.position, job.target === 'fire' ? heroStart : sitePosition(state, job.target), heroPath, step * 17)) {
       const nightWork = needsTorch(state, job.target, job.action)
       if (!nightWork || lightTorch(state)) {
         if (job.action === 'warm' && state.fireHours < .15) stoke(state)
@@ -161,6 +180,7 @@ function tick(state: GameState, heroPath: Movement, guestPath: Movement, notify:
   needs.health = clamp(needs.health + (hardship ? -1.6 : sleeping ? 2.5 : needs.satiety > 50 ? .7 : 0) * step)
   if (needs.health === 0) {
     hero.queue.length = 0
+    manualPath.length = 0
     heroPath.destination = undefined
     Object.assign(hero.position, hasShelter(state.plots.cabin.stage) ? sites.cabin : sites.tent)
     Object.assign(needs, { health: 45, rest: 45, warmth: 60, satiety: Math.max(28, needs.satiety) })
@@ -174,6 +194,17 @@ function tick(state: GameState, heroPath: Movement, guestPath: Movement, notify:
     notify('На подвір’я прийшов сусід Петро. Торкніться гостя, щоб поговорити.')
   }
   if (guest.phase === 'leaving' && walk(guest.position, entrance, guestPath, step * 13)) guest.phase = 'done'
+}
+
+function regrowForest(state: GameState) {
+  if (seasonAt(state.hours) === 'Зима') return
+  const edge = trees.map((point, index) => ({ point, index })).filter(({ point, index }) =>
+    point.y < mapSize * .28 && distance(point, state.hero.position) > 1.2 &&
+    !state.hero.queue.some(job => job.target === `tree-${index}`))
+  const cleared = edge.filter(({ index }) => state.trees[index] === 'cleared')
+  // When the edge is exhausted, an old stump can also give way to a new tree.
+  const sites = cleared.length ? cleared : edge.filter(({ index }) => state.trees[index] === 'stump')
+  for (const { index } of sites.slice(0, 2)) state.trees[index] = 'tree'
 }
 
 function transferOneLog(state: GameState) {

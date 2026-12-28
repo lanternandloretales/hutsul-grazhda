@@ -1,5 +1,5 @@
 import { Assets, Container, Graphics, Text, type Texture } from 'pixi.js'
-import { boulders, bridge, bridgeRow, buildingSites, forest as forestPoint, home, mapSize, meadow as meadowPoint, mushrooms, orchard, project, riverX, trees, plots, bushes, tent, fire, distance, type Point } from '../world/map'
+import { boulders, bridgeRow, buildingSites, forest as forestPoint, home, mapSize, meadow as meadowPoint, mushrooms, orchard, project, riverX, trees, plots, bushes, tent, fire, distance, yardPropSlots, type Point } from '../world/map'
 import { pine, poly, rock, shadow } from './art'
 import { terrainPath } from './assetPaths'
 
@@ -57,22 +57,8 @@ export function makeTerrain(ground: Container, props: Container) {
   ribbon(land, 0x939171, trail, 7, 26, .37)
   ribbon(land, 0xaaa07a, trail, 7, 26, .24)
   const bridgeX = riverX(bridgeRow)
-  poly(land, 0xa09670, at(trail(bridgeRow), bridgeRow - .37), at(39, bridgeRow - .6),
-    at(40, bridgeRow + .08), at(trail(bridgeRow), bridgeRow + .37))
-  for (let n = 0; n < 22; n++) {
-    const x = bridgeX - 1.58 + n * .145
-    poly(land, n % 3 ? 0x89694d : 0x9e7d58, at(x, bridgeRow - .42), at(x + .15, bridgeRow - .42),
-      at(x + .15, bridgeRow + .42), at(x, bridgeRow + .42))
-  }
-  for (const side of [-.45, .45]) {
-    const [x, y] = at(bridgeX - 1.65, bridgeRow + side)
-    const [endX, endY] = at(bridgeX + 1.65, bridgeRow + side)
-    land.moveTo(x, y - 8).lineTo(endX, endY - 8).stroke({ color: 0x624a36, width: 2.5 })
-    for (let n = 0; n < 7; n++) {
-      const [px, py] = at(bridgeX - 1.64 + n * .55, bridgeRow + side)
-      land.moveTo(px, py + 1).lineTo(px, py - 10).stroke({ color: 0x72583f, width: 2.6 })
-    }
-  }
+  poly(land, 0xa09670, at(trail(bridgeRow), bridgeRow - .37), at(bridgeX - 1.48, bridgeRow - .6),
+    at(bridgeX - 1.48, bridgeRow + .08), at(trail(bridgeRow), bridgeRow + .37))
   for (let i = 0; i < 4300; i++) {
     const x = random() * mapSize
     const y = random() * mapSize
@@ -98,7 +84,7 @@ export function makeTerrain(ground: Container, props: Container) {
       .stroke({ color: 0xc0d1ac, width: .6 + random(), alpha: .15 + random() * .2 })
   }
   ground.addChild(water)
-  const reserved = [...trees, ...plots, ...bushes, ...boulders, ...mushrooms, ...Object.values(buildingSites), home, tent, fire, orchard, bridge]
+  const reserved = [...trees, ...plots, ...bushes, ...boulders, ...mushrooms, ...Object.values(buildingSites), ...yardPropSlots, home, tent, fire, orchard]
   for (let n = 0; n < 310; n++) {
     const point = { x: .6 + random() * (mapSize - 1.2), y: .6 + random() * (mapSize - 1.2) }
     if (Math.abs(point.x - riverX(point.y)) < 1.65 ||

@@ -3,6 +3,7 @@ import { transfer } from '../entities/inventory'
 import { actionPrice, boulderIndex, bushIndex, food, fuel, getCost, mushroomIndex, treeIndex, type ActionKey } from './actions'
 import { isLivestockAction } from './animals'
 import { buildings, dwellingPhase, hayCapacity } from './construction'
+import { finishFurnishing, isFurnishingAction } from './interior'
 import type { BuildingId } from '../world/map'
 
 export function stoke(state: GameState) {
@@ -22,6 +23,11 @@ export function finish(state: GameState, id: string, key: ActionKey) {
   }
   if (plot && dwellingPhase(key)) {
     plot.stage = key
+    if (key === 'fortress') state.houseLevel = 2
+    return
+  }
+  if (isFurnishingAction(key)) {
+    finishFurnishing(state, key)
     return
   }
   const building = id as BuildingId
@@ -93,6 +99,7 @@ export function finish(state: GameState, id: string, key: ActionKey) {
     case 'sellPotatoes': state.money += 12 + steppe; break
     case 'buyLogs': state.stock.logs += 4; break
     case 'buyStone': state.stock.stone += 4; break
+    case 'upgradeHouse': state.houseLevel = 2; break
     case 'stoveWhitewash': state.stoveLevel = 2; break
     case 'stoveTileBand': state.stoveLevel = 3; break
     case 'stoveFullTile': state.stoveLevel = 4; break
@@ -129,6 +136,9 @@ export function finish(state: GameState, id: string, key: ActionKey) {
       break
     case 'makeCheese': state.stock.cheese += 2; break
     case 'dryApples': state.stock.driedApples += 2; break
-    case 'makeTools': state.stock.tools++; break
+    case 'makeTools':
+      state.stock.tools++
+      state.furnishings.gear = 1
+      break
   }
 }

@@ -122,7 +122,12 @@ button:focus-visible { outline: 2px solid #e1ab64; outline-offset: -3px; }
 .field-tools button { width: 40px; height: 39px; color: #f3dfb8; font-size: 18px; }
 .field-tools [data-outside] { width: auto; padding-inline: 12px; font-size: 13px; }
 .field-tools .tip { border: 1px solid #9b754d; background-color: var(--wood); }
-.lower { position: absolute; right: var(--right); left: var(--left); bottom: var(--bottom); z-index: 3; pointer-events: none; }
+.yard-tools { position: absolute; z-index: 2; top: calc(var(--top) + 114px); left: calc(var(--left) + var(--hud-gutter)); display: flex; gap: 5px; }
+.yard-tools button { min-height: 44px; padding-inline: 9px; color: #f3dfb8; font-size: 12px; }
+.yard-tools button[aria-pressed="true"] { color: #302215; background: #d2a46b; }
+.field-tools, .yard-tools, .lower, .field-status { pointer-events: none; }
+.field-tools button, .yard-tools button, .work-panel, .hud-top, .hud-bottom { pointer-events: auto; }
+.lower { position: absolute; right: var(--right); left: var(--left); bottom: var(--bottom); z-index: 3; }
 .field-status { position: relative; padding: 0 1px 7px; min-height: 31px; display: flex; align-items: flex-end; }
 .instruction, .notice {
   display: inline-block;
@@ -142,7 +147,7 @@ button:focus-visible { outline: 2px solid #e1ab64; outline-offset: -3px; }
   max-width: 100%;
 }
 .field-status:has(.notice:not([hidden])) .instruction { visibility: hidden; }
-.hud-bottom { display: flex; align-items: stretch; padding: 7px; gap: 9px; min-height: 94px; pointer-events: auto; }
+.hud-bottom { display: flex; align-items: stretch; padding: 7px; gap: 9px; min-height: 94px; }
 .hero-card { position: relative; flex: 0 0 230px; min-width: 0; }
 .character {
   width: 100%;
@@ -301,7 +306,9 @@ button:focus-visible { outline: 2px solid #e1ab64; outline-offset: -3px; }
   .holding-icon { width: 16px; height: 16px; }
   .speeds { gap: 1px; }
   #app button { min-height: 44px; min-width: 44px; }
+  .name-form summary { display: flex; align-items: center; min-height: 44px; }
   .field-tools, .field-caption { top: calc(var(--top) + 57px); }
+  .yard-tools { top: calc(var(--top) + 88px); }
   .field-caption { font-size: 12px; padding: 4px 6px; }
   .hud-bottom { min-height: 60px; padding: 4px; gap: 4px; }
   .hero-card { flex-basis: 175px; }
@@ -336,6 +343,7 @@ button:focus-visible { outline: 2px solid #e1ab64; outline-offset: -3px; }
   .hud-top { flex-wrap: wrap; }
   .holdings { margin-left: auto; }
   .field-tools, .field-caption, .work-panel { top: calc(var(--top) + 102px); }
+  .yard-tools { top: calc(var(--top) + 136px); }
   .work-panel { max-height: calc(100% - var(--top) - var(--bottom) - 168px); }
 }
 @media (max-width: 520px) {
@@ -345,7 +353,11 @@ button:focus-visible { outline: 2px solid #e1ab64; outline-offset: -3px; }
   .work-panel { max-height: calc(100% - var(--top) - var(--bottom) - 223px); }
 }
 @media (max-width: 345px) {
-  #app .menus button { min-width: 38px; }
+  .menus { justify-content: flex-start; overflow-x: auto; }
+  .menus button { flex: 1 0 44px; }
+}
+@media (pointer: coarse) {
+  #app button { min-height: 44px; min-width: 44px; }
 }
 @media (orientation: portrait) and (max-width: 900px) and (pointer: coarse) {
   .rotate-cover { position: absolute; z-index: 6; inset: 0; background: #222d27bb; display: grid; place-items: center; padding: var(--top) var(--right) var(--bottom) var(--left); }

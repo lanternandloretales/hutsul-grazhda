@@ -21,7 +21,7 @@ export interface Family {
   spouseType?: BrideId
   courtship?: BrideId
   celebrationUntil: number
-  children: { name: string; kind: ChildKind }[]
+  children: { name: string; kind: ChildKind; bornAt: number }[]
 }
 
 export function randomName(names: readonly string[], exclude: readonly string[] = []) {

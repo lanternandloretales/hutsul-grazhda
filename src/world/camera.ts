@@ -4,7 +4,8 @@ const movementKeys = new Map([
   ['KeyW', { x: 0, y: -1 }], ['KeyS', { x: 0, y: 1 }],
   ['KeyA', { x: -1, y: 0 }], ['KeyD', { x: 1, y: 0 }],
 ])
-const dragThreshold = 8
+const dragThreshold = 10
+const tapDuration = 350
 
 export class Camera {
   center: Point
@@ -12,17 +13,18 @@ export class Camera {
   private halfWidth = 0
   private halfHeight = 0
   private keys = new Set<string>()
+  private pointer?: { id: number; start: Point; time: number; center: Point; moved: boolean }
 
-  constructor(canvas: HTMLCanvasElement, tap: (point: Point) => void,
-    private toWorld = project, private image?: { width: number; height: number }) {
+  constructor(canvas: HTMLCanvasElement, private toWorld = project, private image?: { width: number; height: number }) {
     this.center = toWorld(home)
-    let pointer: { id: number; start: Point; center: Point; moved: boolean } | undefined
     canvas.addEventListener('pointerdown', event => {
-      if (pointer || event.button !== 0 || !event.isPrimary) return
-      pointer = { id: event.pointerId, start: { x: event.clientX, y: event.clientY }, center: { ...this.center }, moved: false }
+      if (this.pointer || event.button !== 0 || !event.isPrimary) return
+      this.pointer = { id: event.pointerId, start: { x: event.clientX, y: event.clientY }, time: event.timeStamp,
+        center: { ...this.center }, moved: false }
       canvas.setPointerCapture(event.pointerId)
     })
     const move = (event: PointerEvent) => {
+      const pointer = this.pointer
       if (!pointer || pointer.id !== event.pointerId) return
       const x = event.clientX - pointer.start.x
       const y = event.clientY - pointer.start.y
@@ -32,18 +34,14 @@ export class Camera {
       this.center = this.clamp({ x: pointer.center.x - x / this.scale, y: pointer.center.y - y / this.scale })
     }
     const cancel = (event: PointerEvent) => {
-      if (pointer?.id !== event.pointerId) return
-      pointer = undefined
+      if (this.pointer?.id !== event.pointerId) return
+      this.pointer = undefined
       canvas.classList.remove('panning')
     }
     canvas.addEventListener('pointermove', move)
     canvas.addEventListener('pointerup', event => {
-      if (pointer?.id !== event.pointerId) return
+      if (this.pointer?.id !== event.pointerId) return
       move(event)
-      if (!pointer.moved) {
-        const bounds = canvas.getBoundingClientRect()
-        tap({ x: event.clientX - bounds.left, y: event.clientY - bounds.top })
-      }
       cancel(event)
     })
     canvas.addEventListener('pointercancel', cancel)
@@ -57,6 +55,13 @@ export class Camera {
     })
     window.addEventListener('keyup', event => this.keys.delete(event.code))
     window.addEventListener('blur', () => this.keys.clear())
+  }
+
+  isTap(event: unknown) {
+    const pointer = this.pointer
+    return event instanceof PointerEvent && pointer?.id === event.pointerId && !pointer.moved &&
+      event.timeStamp - pointer.time < tapDuration &&
+      Math.hypot(event.clientX - pointer.start.x, event.clientY - pointer.start.y) < dragThreshold
   }
 
   resize(width: number, height: number) {

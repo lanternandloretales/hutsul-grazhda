@@ -27,8 +27,12 @@ export function spouseAsset(state: GameState, view: View, eventOpen = false): Sp
   return `bride_${state.family.spouseType ?? 'carpathian'}_${mode}_${view}`
 }
 
-const trees = ['spruce_1', 'beech', 'maple', 'spruce_2', 'birch', 'birch_grove', 'beech', 'maple', 'birch'] as const
-const treeNames = { spruce_1: 'Смерека', spruce_2: 'Смерека', beech: 'Бук', maple: 'Клен', birch: 'Береза', birch_grove: 'Березовий гай' }
+const trees = [
+  'spruce_1', 'beech', 'maple', 'spruce_2', 'birch', 'birch', 'beech', 'maple', 'birch',
+  'spruce_2', 'beech', 'birch', 'beech', 'spruce_1', 'maple', 'spruce_2', 'birch', 'spruce_1',
+  'beech', 'maple',
+] as const
+const treeNames = { spruce_1: 'Смерека', spruce_2: 'Смерека', beech: 'Бук', maple: 'Клен', birch: 'Береза' }
 
 export function treeName(index: number) {
   return treeNames[trees[index] ?? 'spruce_1']

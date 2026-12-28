@@ -1,4 +1,5 @@
 import type { Supplies } from '../entities/inventory'
+import type { GameState } from '../core/state'
 import type { SpriteKey } from '../render/assetPaths'
 import type { BuildingId, PlotStage } from '../world/map'
 
@@ -15,7 +16,9 @@ export const construction = {
   walls: work('Звести зруб', 4, { logs: 8 }),
   rafters: work('Поставити крокви', 4, { logs: 4, rope: 4 }),
   roof: work('Вкрити дах', 4, { logs: 4 }),
+  upgradeHouse: work('Розбудувати хату', 5, { logs: 8, stone: 4, nails: 2 }),
   fortress: work('Замкнути двір ґражди', 8, { logs: 16, stone: 10, nails: 4 }),
+  buildBridge: work('Покласти кладку', 2, { logs: 2 }),
   wellStart: work('Поставити криницю-журавель', 3, { stone: 5 }),
   wellFinish: work('Накрити криницю', 3, { logs: 3 }),
   cellarStart: work('Викопати льох', 3, { stone: 4 }),
@@ -37,9 +40,9 @@ export const construction = {
   buildDairy: work('Збудувати сироварню', 4, { logs: 4 }),
   buildForge: work('Збудувати кузню', 5, { stone: 6, logs: 3 }),
   buildBanya: work('Збудувати лазню', 5, { logs: 5, stone: 4 }),
-  gateStart: work('Поставити тин із ворітьми', 3, { logs: 3 }),
-  gateUpgrade: work('Зміцнити ворота частоколом', 3, { logs: 4 }),
-  gateFinish: work('Звести криту браму', 4, { logs: 5 }),
+  gateStart: work('Поставити засіку з ворітьми', 3, { logs: 3 }),
+  gateUpgrade: work('Сплести тин і зміцнити ворота', 3, { logs: 4 }),
+  gateFinish: work('Звести зрубну стіну й різьблену браму', 4, { logs: 5 }),
   buildShrine: work('Поставити різьблений хрест', 3, { logs: 2, stone: 1 }),
   buildMill: work('Облаштувати ручні жорна', 3, { stone: 4, logs: 1 }),
   buildCart: work('Змайструвати дерев’яний віз', 4, { logs: 4, nails: 2 }),
@@ -78,6 +81,7 @@ export function hasInterior(stage: PlotStage) {
 interface BuildingPhase { action: BuildAction; sprite: SpriteKey; label: string }
 const phase = (action: BuildAction, sprite: SpriteKey, label: string): BuildingPhase => ({ action, sprite, label })
 export const buildings: Record<BuildingId, { name: string; phases: BuildingPhase[] }> = {
+  bridge: { name: 'Кладка біля потічка', phases: [phase('buildBridge', 'stream_bridge', 'Кладку покладено')] },
   well: { name: 'Криниця', phases: [
     phase('wellStart', 'well_lvl1_zhuravel', 'Криниця-журавель'), phase('wellFinish', 'well', 'Крита криниця'),
   ] },
@@ -105,8 +109,8 @@ export const buildings: Record<BuildingId, { name: string; phases: BuildingPhase
   forge: { name: 'Кузня', phases: [phase('buildForge', 'forge', 'Кузню зведено')] },
   banya: { name: 'Лазня', phases: [phase('buildBanya', 'banya', 'Лазню зведено')] },
   gate: { name: 'Паркан і ворота', phases: [
-    phase('gateStart', 'fence_gate_lvl1_closed', 'Тин'), phase('gateUpgrade', 'fence_gate_lvl1', 'Частокіл'),
-    phase('gateFinish', 'gate_fence', 'Крита брама'),
+    phase('gateStart', 'fence_gate_lvl1_closed', 'Проста засіка'), phase('gateUpgrade', 'fence_gate_lvl1', 'Плетений тин'),
+    phase('gateFinish', 'gate_fence', 'Зрубна огорожа з брамою'),
   ] },
   shrine: { name: 'Придорожній хрест', phases: [phase('buildShrine', 'shrine_cross', 'Хрест освячено · +3 до Честі')] },
   mill: { name: 'Ручні жорна', phases: [phase('buildMill', 'hand_mill', 'Жорна встановлено')] },
@@ -114,6 +118,37 @@ export const buildings: Record<BuildingId, { name: string; phases: BuildingPhase
   chopping: { name: 'Колода для рубання', phases: [phase('buildChopping', 'chopping_block', 'Місце для коління дров')] },
   bench: { name: 'Дворова лавка', phases: [phase('buildBench', 'yard_bench', 'Місце для перепочинку')] },
   barrel: { name: 'Діжка для дощівки', phases: [phase('buildBarrel', 'rain_barrel', 'Діжку встановлено')] },
+}
+
+export const buildingStages = [
+  ['kurenFrame', 'kuren', 'buildBridge', 'buildChopping', 'dryingRack', 'gateStart'],
+  ['hutSite', 'hutFooting', 'foundation', 'walls', 'rafters', 'roof', 'garden', 'buildWoodshed',
+    'cellarStart', 'cellarFinish', 'wellStart', 'buildBarrel', 'buildBench', 'stableStart', 'stablePen', 'buildHaystack', 'buildKennel'],
+  ['upgradeHouse', 'wellFinish', 'buildKomora', 'buildCoop', 'apiaryStart', 'apiaryExpand', 'buildCarpentry',
+    'buildMill', 'buildCart', 'smokehouseStart', 'smokehouseFinish', 'gateUpgrade', 'buildShrine'],
+  ['fortress', 'gateFinish', 'stableBarn', 'buildDairy', 'buildForge', 'buildBanya'],
+] as const satisfies readonly (readonly (BuildAction | 'garden')[])[]
+
+export function buildingStage(state: GameState) {
+  const stage = state.plots.cabin.stage
+  if (stage === 'fortress' || (hasInterior(stage) && (state.houseLevel === 2 || state.family.spouse))) return 3
+  if (stage === 'roof') return 2
+  if (hasShelter(stage)) return 1
+  return 0
+}
+
+export const stageHints = [
+  '', 'Відкриється після побудови куреня', 'Відкриється після завершення хати',
+  'Відкриється після розбудови хати або весілля',
+]
+
+export function constructionLock(state: GameState, action: BuildAction | 'garden') {
+  const required = buildingStages.findIndex((stage: readonly string[]) => stage.includes(action))
+  if (required > buildingStage(state)) return stageHints[required]
+  if (action === 'buildHaystack' && state.buildings.stable < 2) return 'Спершу накрийте кошару.'
+  if (action === 'buildDairy' && state.livestock.buyCow === undefined && state.livestock.buySheep === undefined) {
+    return 'Потрібна корова або вівця.'
+  }
 }
 
 export const gateOpenSprites = ['fence_gate_lvl1_open', 'fence_gate_lvl2_open', 'gate_fence_open'] as const

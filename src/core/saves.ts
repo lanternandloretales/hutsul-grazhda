@@ -3,10 +3,10 @@ import { goods, newGoods, type Good } from '../entities/inventory'
 import { brides, childKinds, type BrideId } from '../entities/family'
 import { nameLimit, needs, normalizeName, type Need, type Order } from '../entities/person'
 import { actions, sites, type ActionKey } from '../systems/actions'
-import { buildingIds, entrance, guestPlace, mapSize, plots, type PlotStage } from '../world/map'
+import { buildingIds, distance, entrance, fire, guestPlace, heroStart, mapSize, plots, yardProps, yardPropSlots, type PlotStage } from '../world/map'
 import { calendar } from './calendar'
 import { livestockActions } from '../systems/animals'
-import { buildings, dwelling, hayCapacity, type DwellingPhase } from '../systems/construction'
+import { buildings, dwelling, hasInterior, hayCapacity, type DwellingPhase } from '../systems/construction'
 import { wildlifeEvents, type WildlifeEventId } from '../systems/wildlife'
 
 export type SaveId = 'auto' | 1 | 2 | 3
@@ -26,6 +26,10 @@ const choice = <T extends string | number>(value: unknown, options: readonly T[]
   const match = options.find(option => option === value)
   if (match === undefined) throw invalid()
   return match
+}
+const flag = (value: unknown): boolean => {
+  if (typeof value !== 'boolean') throw invalid()
+  return value
 }
 const list = (value: unknown, max: number, equal = false): unknown[] => {
   if (!Array.isArray(value) || value.length > max || (equal && value.length !== max)) throw invalid()
@@ -48,7 +52,8 @@ export function decode(json: string): GameState {
   let input: Record<string, unknown>
   try { input = record(JSON.parse(json)) } catch { throw invalid() }
   const legacy = input.version === 1
-  const modern = input.version === 3
+  const current = input.version === 4
+  const modern = current || input.version === 3
   if (!legacy && input.version !== 2 && !modern) throw invalid()
   const state = newGame()
   state.hours = number(input.hours)
@@ -86,7 +91,8 @@ export function decode(json: string): GameState {
       celebrationUntil: number(family.celebrationUntil ?? 0),
       children: list(family.children, 1000).map(value => {
         const child = record(value)
-        return { kind: choice(child.kind, childKinds), name: name(child.name) }
+        return { kind: choice(child.kind, childKinds), name: name(child.name),
+          bornAt: current ? number(child.bornAt, 0, state.hours) : state.hours }
       }),
     }
     state.boulders = list(input.boulders, state.boulders.length, true).map(value => {
@@ -113,7 +119,12 @@ export function decode(json: string): GameState {
   if (!modern && state.plots.cabin.stage === 'empty' && state.hero.queue.some(job => job.target === 'cabin' && job.action === 'foundation')) {
     state.plots.cabin.stage = 'hutFooting'
   }
-  state.trees = list(input.trees, state.trees.length, true).map(value => choice(value, ['tree', 'stump', 'cleared'] as const))
+  const savedTrees = list(input.trees, state.trees.length)
+  if (savedTrees.length !== 9 && savedTrees.length !== state.trees.length) throw invalid()
+  if (savedTrees.length === 9 && distance(state.hero.position, fire) < 1.45) state.hero.position = { ...heroStart }
+  for (const [index, value] of savedTrees.entries()) {
+    state.trees[index] = choice(value, ['tree', 'stump', 'cleared'] as const)
+  }
   state.bushes = list(input.bushes, state.bushes.length, true).map(value => number(value))
   if (modern) {
     if (input.wildlifeEncounter !== undefined) {
@@ -126,7 +137,7 @@ export function decode(json: string): GameState {
     const savedBuildings = record(input.buildings)
     for (const id of buildingIds) {
       const value = savedBuildings[id]
-      if (value === undefined && ['mill', 'cart', 'chopping', 'bench', 'barrel'].includes(id)) continue
+      if (!current && value === undefined && ['bridge', 'mill', 'cart', 'chopping', 'bench', 'barrel'].includes(id)) continue
       state.buildings[id] = number(value, 0, buildings[id].phases.length, true)
     }
     state.stoveLevel = choice(input.stoveLevel ?? 1, [1, 2, 3, 4] as const)
@@ -144,6 +155,33 @@ export function decode(json: string): GameState {
     const livestock = record(input.livestock)
     for (const action of livestockActions) {
       if (livestock[action] !== undefined) state.livestock[action] = number(livestock[action], 0, state.hours)
+    }
+  }
+  if (current) {
+    state.houseLevel = choice(input.houseLevel, [1, 2] as const)
+    const room = record(input.furnishings)
+    const levels = [0, 1, 2] as const
+    const owned = [0, 1] as const
+    state.furnishings = {
+      table: choice(room.table, levels), bed: choice(room.bed, [1, 2]), chest: choice(room.chest, levels),
+      mysnyk: choice(room.mysnyk, levels), wheel: choice(room.wheel, owned), zherdka: choice(room.zherdka, owned),
+      loom: choice(room.loom, owned), pokut: choice(room.pokut, owned), rug: choice(room.rug, owned),
+      gear: choice(room.gear, owned), cradle: choice(room.cradle, owned), loomDeployed: flag(room.loomDeployed),
+    }
+    if (state.furnishings.loomDeployed && (state.houseLevel !== 2 || !state.furnishings.loom)) throw invalid()
+    state.yardPropSlots = list(input.yardPropSlots, yardPropSlots.length, true)
+      .map(value => value === null ? null : choice(value, yardProps))
+    if (yardProps.some(prop => !state.yardPropSlots.includes(prop))) throw invalid()
+  } else if (hasInterior(state.plots.cabin.stage)) {
+    state.houseLevel = state.plots.cabin.stage === 'fortress' ? 2 : 1
+    if (modern) {
+      const level = state.houseLevel
+      Object.assign(state.furnishings, {
+        table: level, bed: level, chest: level, mysnyk: level, wheel: 1, zherdka: 1, pokut: 1,
+        loom: level === 2 ? 1 : 0, loomDeployed: level === 2,
+        rug: level === 2 || state.stock.lizhnyk > 0 ? 1 : 0,
+        gear: 1, cradle: state.family.children.length ? 1 : 0,
+      })
     }
   }
   const guest = record(input.guest)

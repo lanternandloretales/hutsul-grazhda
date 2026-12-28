@@ -29,6 +29,7 @@ export function trade(state: GameState, good: MarketGood, deal: Deal) {
     if (state.money < price) return 'Бракує грошей для обміну.'
     state.money -= price
     state.stock[good]++
+    if (good === 'tools') state.furnishings.gear = 1
   } else {
     if (!state.stock[good]) return 'Цього товару немає в запасах.'
     state.money += price

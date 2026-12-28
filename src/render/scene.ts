@@ -2,11 +2,11 @@ import { Application, Container, Graphics, Sprite, type Texture } from 'pixi.js'
 import { porciniSeasonAt, seasonAt } from '../core/calendar'
 import type { GameState } from '../core/state'
 import { weatherAt } from '../core/weather'
-import { boulderId, bushId, mushroomId, treeId } from '../systems/actions'
+import { boulderId, bushId, mushroomId, sitePosition, treeId } from '../systems/actions'
 import { animalViews, gateOpen, visibleAnimals } from '../systems/animals'
 import { buildings, dwelling, dwellingPhase, fenceSprites, gateOpenSprites, hasShelter, hayCapacity, woodshedThreshold } from '../systems/construction'
 import { Camera } from '../world/camera'
-import { boulders, bridge, buildingIds, buildingSites, bushes, fenceSites, fire, home, mapSize, mushrooms, orchard, plots, project, tent, trees, type BuildingId, type Point } from '../world/map'
+import { boulders, buildingIds, buildingSites, bushes, fenceSites, fire, heroStart, home, isYardProp, mapSize, mushrooms, orchard, plots, project, tent, trees, unproject, yardPropSlots, type BuildingId, type Point, type YardProp } from '../world/map'
 import { flame, plotArt, portrait, shadow } from './art'
 import type { SpriteLibrary } from './sprites'
 import type { SpriteKey } from './assetPaths'
@@ -78,6 +78,7 @@ export class Scene {
   private world = new Container()
   private props = new Container({ sortableChildren: true })
   private markers = new Graphics()
+  private swapMarkers = new Graphics()
   private tint = new Graphics()
   private air = new Graphics()
   private glow = new Graphics()
@@ -96,10 +97,14 @@ export class Scene {
   private displayHero?: Point
   private displayGuest?: Point
   private displaySpouse?: Point
+  private moveMarker?: { point: Point; until: number }
   private indoors = false
+  private swapping = false
+  private selectedProp?: YardProp
   readonly camera: Camera
 
-  private constructor(readonly app: Application, container: HTMLElement, onTarget: (id: string) => void, private readonly library: SpriteLibrary, slope?: Texture) {
+  private constructor(readonly app: Application, container: HTMLElement, onTarget: (id: string) => void,
+    onMove: (point: Point, painted: boolean) => Point | undefined, private readonly library: SpriteLibrary, slope?: Texture) {
     this.room = new InteriorView(library)
     const ground = new Container()
     this.objectScale = slope ? 1.4 : 1
@@ -111,41 +116,65 @@ export class Scene {
       this.water = makeTerrain(ground, this.props)
       zoneLabels(ground)
     }
-    this.world.addChild(ground, this.glow, this.markers, this.props)
+    this.world.addChild(ground, this.glow, this.markers, this.props, this.swapMarkers)
     app.stage.addChild(this.world, this.tint, this.air, this.room.root)
     this.add('tent', tent, 80, 58)
     const hearth = this.add('fire', fire, 37, 28)
     hearth.root.addChild(this.flames)
-    this.add('bridge', bridge, 65, 52)
     for (const [index, point] of trees.entries()) this.add(treeId(index), point, 100, 30)
     for (const [index, point] of bushes.entries()) this.add(bushId(index), point, 26, 27)
     for (const [index, point] of boulders.entries()) this.add(boulderId(index), point, 31, 29)
     for (const [index, point] of mushrooms.entries()) this.add(mushroomId(index), point, 17, 10)
     this.add('orchard', orchard, 81, 43)
-    for (const id of buildingIds) this.add(id, buildingSites[id], 81, 55)
+    for (const id of buildingIds) {
+      const height = id === 'shrine' ? 68 : id === 'cart' ? 56 : isYardProp(id) ? 45 : 81
+      this.add(id, buildingSites[id], height, isYardProp(id) ? 31 : 55)
+    }
     for (const [index, site] of fenceSites.entries()) this.add(`fence-${index}`, site, 38, 39).clickable = false
     for (const plot of plots) this.add(plot.id, plot, 100, 30)
     for (const animal of animalViews) {
       this.add(animal.sprite, animal.center, animal.size, animal.size * .66).clickable = false
     }
-    this.hero = this.add('hero', home, 58, 19)
+    this.hero = this.add('hero', heroStart, 58, 19)
     this.hero.offset.addChild(this.tool)
     this.visitor = this.add('guest', home, 46, 18)
     this.spouse = this.add('spouse', home, 56, 19)
     container.append(app.canvas)
     app.canvas.setAttribute('aria-label', 'Ізометрична карта околиць ґражди')
-    this.camera = new Camera(app.canvas, point => {
-      if (this.indoors) {
-        const furniture = this.room.pick(point)
-        if (furniture) onTarget(furniture)
-        return
+    this.camera = new Camera(app.canvas, this.toWorld, slope)
+    app.stage.eventMode = 'static'
+    app.stage.hitArea = app.screen
+    this.tint.eventMode = this.air.eventMode = this.room.root.eventMode = 'none'
+    this.world.eventMode = 'static'
+    this.world.interactiveChildren = false
+    // The stage clips input to the screen. Empty space on the edge can still be clamped to land.
+    this.world.hitArea = { contains: () => true }
+    this.world.on('pointertap', event => {
+      if (!this.camera.isTap(event.nativeEvent)) return
+      const local = this.world.toLocal(event.global)
+      const slot = this.selectedProp === undefined ? undefined : this.pickYardSlot(local)
+      const hit = slot === undefined ? this.pick(local) : `yard-slot-${slot}`
+      if (hit) {
+        event.stopPropagation()
+        onTarget(hit)
+      } else if (!this.swapping) {
+        const requested = slope ? { x: local.x * mapSize / slope.width, y: local.y * mapSize / slope.height } : unproject(local)
+        const destination = onMove(requested, !!slope)
+        if (destination) this.moveMarker = { point: this.toWorld(destination), until: this.time + .7 }
       }
-      const hit = this.pick(point)
-      if (hit) onTarget(hit)
-    }, this.toWorld, slope)
+    })
+    app.stage.on('pointertap', event => {
+      if (!this.indoors || !this.camera.isTap(event.nativeEvent)) return
+      const furniture = this.room.pick(event.global)
+      if (furniture) {
+        event.stopPropagation()
+        onTarget(furniture)
+      }
+    })
   }
 
-  static async create(container: HTMLElement, onTarget: (id: string) => void, library: SpriteLibrary) {
+  static async create(container: HTMLElement, onTarget: (id: string) => void,
+    onMove: (point: Point, painted: boolean) => Point | undefined, library: SpriteLibrary) {
     const slope = await loadSlope()
     const app = new Application()
     await app.init({
@@ -153,11 +182,12 @@ export class Scene {
       resolution: Math.min(window.devicePixelRatio || 1, 2), autoDensity: true,
       preference: 'webgl', preferWebGLVersion: 2, powerPreference: 'low-power',
     })
-    return new Scene(app, container, onTarget, library, slope)
+    return new Scene(app, container, onTarget, onMove, library, slope)
   }
 
   reset(point: Point) {
     this.displayHero = this.displayGuest = this.displaySpouse = undefined
+    this.moveMarker = undefined
     this.animalTime = 0
     this.camera.focus(point)
   }
@@ -168,7 +198,12 @@ export class Scene {
     this.world.visible = this.tint.visible = this.air.visible = !indoors
   }
 
-  render(state: GameState, dt: number, selected: boolean, target: string | undefined, eventOpen: boolean) {
+  yardSwap(active: boolean, selected?: YardProp) {
+    this.swapping = active
+    this.selectedProp = selected
+  }
+
+  render(state: GameState, dt: number, selected: boolean, target: string | undefined, eventOpen: boolean, moving: boolean) {
     this.time += dt
     const screen = this.app.screen
     this.camera.resize(screen.width, screen.height)
@@ -182,13 +217,22 @@ export class Scene {
     this.world.position.set(screen.width / 2 - center.x * scale, screen.height / 2 - center.y * scale)
     if (this.water) this.water.alpha = .72 + Math.sin(this.time * 1.25) * .22
     this.markers.clear()
+    const marker = this.moveMarker
+    if (marker && marker.until > this.time && !this.swapping) {
+      const life = (marker.until - this.time) / .7
+      const radius = (16 - life * 6) / scale
+      this.markers.ellipse(marker.point.x, marker.point.y, radius, radius * .58)
+        .stroke({ color: 0xffe2a5, width: 2 / scale, alpha: life })
+    }
+    this.swapMarkers.clear()
     const heroSprite = heroAsset(state, 'full', eventOpen)
     this.library.get(heroSprite, true)
     this.renderProps(state, target)
+    if (this.swapping) this.renderSwap(state)
     this.renderAnimals(state, dt)
     const job = state.hero.queue[0]
     if (job) this.preloadJob(state, job.target, job.action)
-    const chopping = !!job && job.progress > 0 && (job.action === 'chop' || job.action === 'split' || job.action === 'uproot')
+    const chopping = !moving && !!job && job.progress > 0 && (job.action === 'chop' || job.action === 'split' || job.action === 'uproot')
     this.displayHero = this.animatePerson(this.hero, this.displayHero, state.hero.position, dt,
       heroSprite, chopping && state.speed > 0)
     this.spouse.root.visible = !!state.family.spouse
@@ -223,7 +267,7 @@ export class Scene {
       node.root.visible = stage !== 'cleared'
       if (!node.root.visible) continue
       node.matureTree = stage === 'tree'
-      node.height = node.matureTree ? 236 + index % 3 * 12 : 25
+      node.height = node.matureTree ? 236 + index % 5 * 11 : 25
       node.width = node.matureTree ? 39 : 19
       this.drawSprite(node.id, node.matureTree ? treeAsset(index, state.hours) : 'stump', natureTint)
     }
@@ -270,6 +314,7 @@ export class Scene {
     for (const id of buildingIds) {
       const level = state.buildings[id]
       const node = this.nodes.get(id)!
+      if (isYardProp(id)) node.place(this.toWorld(sitePosition(state, id)))
       node.root.visible = level > 0 || target === id
       const phase = buildings[id].phases[level - 1]
       if (!phase) {
@@ -306,8 +351,38 @@ export class Scene {
     }
   }
 
+  private renderSwap(state: GameState) {
+    const radius = 12 / this.camera.scale
+    for (const [index, slot] of yardPropSlots.entries()) {
+      const prop = state.yardPropSlots[index]
+      const occupied = prop !== null && state.buildings[prop] > 0
+      if (!occupied && !this.selectedProp) continue
+      const { x, y } = this.toWorld(slot)
+      const selected = prop !== null && this.selectedProp === prop
+      this.swapMarkers.circle(x, y, selected ? radius * 1.22 : radius)
+        .fill({ color: selected ? 0x9d5f27 : 0x273c32, alpha: .86 })
+        .stroke({ color: selected ? 0xffe3a6 : 0xf1cb83, width: 2 / this.camera.scale })
+      if (occupied) this.swapMarkers.circle(x, y, radius * .28).fill(0xf1cb83)
+    }
+  }
+
+  private pickYardSlot(point: Point) {
+    let best = 22 / this.camera.scale
+    let winner: number | undefined
+    for (const [index, slot] of yardPropSlots.entries()) {
+      const { x, y } = this.toWorld(slot)
+      const distance = Math.hypot(x - point.x, y - point.y)
+      if (distance <= best) {
+        winner = index
+        best = distance
+      }
+    }
+    return winner
+  }
+
   private preloadJob(state: GameState, target: string, action: string) {
     if (dwellingPhase(action)) this.library.get(dwelling[action].sprite)
+    else if (action === 'chop') this.library.get('stump')
     else if (action === 'plantApple') {
       this.library.get('apple_tree_blossom')
       this.library.get('apple_tree_empty')
@@ -337,9 +412,10 @@ export class Scene {
       this.drawSprite(node.id, animal.sprite)
       const stride = this.animalTime * (.34 + index % 4 * .055) + index * 2.4
       const stationary = animal.sprite === 'cat_ward'
+      const kennel = animal.sprite === 'shepherd_dog' || animal.sprite === 'puppy' ? sitePosition(state, 'kennel') : buildingSites.kennel
       const move = (phase: number) => this.toWorld({
-        x: animal.center.x + Math.sin(phase) * animal.roam.x,
-        y: animal.center.y + Math.sin(phase * .76 + index) * animal.roam.y,
+        x: animal.center.x + kennel.x - buildingSites.kennel.x + Math.sin(phase) * animal.roam.x,
+        y: animal.center.y + kennel.y - buildingSites.kennel.y + Math.sin(phase * .76 + index) * animal.roam.y,
       })
       const position = move(stride)
       node.place(position)
@@ -358,13 +434,12 @@ export class Scene {
     return object
   }
 
-  private pick(point: Point) {
-    const x = (point.x - this.world.x) / this.camera.scale
-    const y = (point.y - this.world.y) / this.camera.scale
+  private pick({ x, y }: Point) {
     let winner: ObjectView | undefined
     let best = Infinity
     for (const node of this.nodes.values()) {
       if (!node.root.visible || !node.clickable) continue
+      if (this.swapping && !isYardProp(node.id)) continue
       const dx = Math.abs(x - node.root.x) / node.worldScale
       const dy = (y - node.root.y) / node.worldScale
       const width = node.hitWidth
