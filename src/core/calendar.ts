@@ -1,0 +1,41 @@
+export const secondsPerDay = 300
+const epoch = Date.UTC(1841, 3, 1)
+const dayMs = 86_400_000
+const monthDay = (hours: number) => new Date(epoch + Math.floor(hours / 24) * dayMs)
+
+export function seasonAt(hours: number) {
+  const month = monthDay(hours).getUTCMonth()
+  return month < 2 || month === 11 ? 'Зима' : month < 5 ? 'Весна' : month < 8 ? 'Літо' : 'Осінь'
+}
+
+export function porciniSeasonAt(hours: number) {
+  const date = monthDay(hours)
+  const month = date.getUTCMonth()
+  return (month === 7 && date.getUTCDate() >= 15) || (month >= 8 && month <= 10)
+}
+
+const holidays: Record<number, string> = {
+  1225: 'Різдво', 106: 'Водохреще', 423: 'Юрія', 624: 'Івана Купала', 806: 'Спас', 1001: 'Покрова',
+}
+
+export function holidayAt(hours: number) {
+  const date = monthDay(hours)
+  const year = date.getUTCFullYear() - (date.getUTCMonth() < 2 ? 1 : 0)
+  const offset = Math.floor(year / 100) - Math.floor(year / 400) - 2
+  const oldStyle = new Date(date.getTime() - offset * dayMs)
+  return holidays[(oldStyle.getUTCMonth() + 1) * 100 + oldStyle.getUTCDate()]
+}
+
+export function calendar(hours: number) {
+  const date = new Date(epoch + Math.round(hours * dayMs / 24))
+  const hour = date.getUTCHours()
+  const minute = date.getUTCMinutes()
+  return {
+    day: Math.floor(hours / 24),
+    hour,
+    date: date.toLocaleDateString('uk-UA', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }),
+    season: seasonAt(hours),
+    time: [hour, minute].map(value => String(value).padStart(2, '0')).join(':'),
+    night: hour < 6 || hour >= 20,
+  }
+}

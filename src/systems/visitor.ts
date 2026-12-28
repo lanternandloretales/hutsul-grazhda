@@ -1,0 +1,30 @@
+import type { GameState } from '../core/state'
+import { food } from './actions'
+
+export const visitorName = 'Петро Бойчук'
+export const replies = {
+  share: 'Почастувати з торби',
+  greet: 'Привітати й розпитати про гори',
+  turnAway: 'Відіслати гостя',
+} as const
+export type Reply = keyof typeof replies
+
+export function answerGuest(state: GameState, reply: Reply): string | undefined {
+  if (state.guest.phase !== 'waiting') return
+  if (reply === 'share') {
+    const meal = food(state)
+    if (!meal) return
+    state.stock[meal]--
+    state.stock.wood += 4
+    state.stock.flour += 3
+    state.honor += 3
+  } else if (reply === 'greet') {
+    state.honor++
+    state.stock.seed += 2
+  } else {
+    state.honor -= 2
+  }
+  state.guest.phase = 'leaving'
+  return reply === 'share' ? 'Петро подякував і залишив дрова та борошно.'
+    : reply === 'greet' ? 'Петро залишив дві садивні бульби.' : 'Петро мовчки рушив додому.'
+}

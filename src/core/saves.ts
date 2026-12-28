@@ -1,0 +1,181 @@
+import { newGame, speeds, type GameState, type VisitPhase } from './state'
+import { goods, newGoods, type Good } from '../entities/inventory'
+import { brides, childKinds, type BrideId } from '../entities/family'
+import { nameLimit, needs, normalizeName, type Need, type Order } from '../entities/person'
+import { actions, sites, type ActionKey } from '../systems/actions'
+import { buildingIds, entrance, guestPlace, mapSize, plots, type PlotStage } from '../world/map'
+import { calendar } from './calendar'
+import { livestockActions } from '../systems/animals'
+import { buildings, dwelling, hayCapacity, type DwellingPhase } from '../systems/construction'
+import { wildlifeEvents, type WildlifeEventId } from '../systems/wildlife'
+
+export type SaveId = 'auto' | 1 | 2 | 3
+export const saveIds: SaveId[] = ['auto', 1, 2, 3]
+export const saveTitle = (id: SaveId) => id === 'auto' ? 'Автозбереження' : `Місце ${id}`
+const key = (id: SaveId) => `grazhda.wave1.${id}`
+const invalid = () => new Error('Файл збереження пошкоджений або належить до іншої версії гри.')
+const record = (value: unknown): Record<string, unknown> => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw invalid()
+  return value as Record<string, unknown>
+}
+const number = (value: unknown, min = 0, max = 1e9, integer = false): number => {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max || (integer && !Number.isInteger(value))) throw invalid()
+  return value
+}
+const choice = <T extends string | number>(value: unknown, options: readonly T[]): T => {
+  const match = options.find(option => option === value)
+  if (match === undefined) throw invalid()
+  return match
+}
+const list = (value: unknown, max: number, equal = false): unknown[] => {
+  if (!Array.isArray(value) || value.length > max || (equal && value.length !== max)) throw invalid()
+  return value
+}
+const point = (value: unknown) => {
+  const p = record(value)
+  return { x: number(p.x, 0, mapSize), y: number(p.y, 0, mapSize) }
+}
+const name = (value: unknown, optional = false) => {
+  if (typeof value !== 'string') throw invalid()
+  const trimmed = normalizeName(value)
+  if ((!trimmed && !optional) || trimmed.length > nameLimit || /[\u0000-\u001f\u007f]/.test(trimmed)) throw invalid()
+  return trimmed
+}
+const clearing: PlotStage[] = ['tree', 'stump', 'rocks', 'empty']
+const visits: VisitPhase[] = ['pending', 'arriving', 'waiting', 'leaving', 'done']
+
+export function decode(json: string): GameState {
+  let input: Record<string, unknown>
+  try { input = record(JSON.parse(json)) } catch { throw invalid() }
+  const legacy = input.version === 1
+  const modern = input.version === 3
+  if (!legacy && input.version !== 2 && !modern) throw invalid()
+  const state = newGame()
+  state.hours = number(input.hours)
+  state.speed = choice(input.speed, speeds)
+  state.honor = number(input.honor, -100, 1e9, true)
+  state.money = number(input.money, 0, 1e9)
+  if (!Number.isInteger(state.money * 4)) throw invalid()
+  state.fireHours = number(input.fireHours)
+  state.torchHours = number(input.torchHours ?? 0, 0, 3)
+  state.woodDrying = number(input.woodDrying, 0, 8)
+  const stock = record(input.stock)
+  for (const good of Object.keys(goods) as Good[]) {
+    if (!modern && ['mushrooms', 'apples', 'hay', 'water'].includes(good)) continue
+    if (stock[good] === undefined && (newGoods as readonly Good[]).includes(good)) continue
+    state.stock[good] = number(stock[good], 0, good === 'hay' ? hayCapacity : 1e9, true)
+  }
+  const hero = record(input.hero)
+  const stats = record(hero.needs)
+  const heroPosition = point(hero.position)
+  if (!legacy) {
+    state.hero.position = heroPosition
+    state.hero.name = name(hero.name)
+    const family = record(input.family)
+    const preferred = record(family.preferred)
+    state.family = {
+      preferred: {
+        spouse: name(preferred.spouse, true),
+        daughter: list(preferred.daughter, 100).map(value => name(value)),
+        son: list(preferred.son, 100).map(value => name(value)),
+      },
+      spouse: family.spouse === undefined ? undefined : name(family.spouse),
+      spouseType: family.spouse === undefined ? undefined
+        : choice(family.spouseType ?? 'carpathian', Object.keys(brides) as BrideId[]),
+      courtship: family.courtship === undefined ? undefined : choice(family.courtship, Object.keys(brides) as BrideId[]),
+      celebrationUntil: number(family.celebrationUntil ?? 0),
+      children: list(family.children, 1000).map(value => {
+        const child = record(value)
+        return { kind: choice(child.kind, childKinds), name: name(child.name) }
+      }),
+    }
+    state.boulders = list(input.boulders, state.boulders.length, true).map(value => {
+      if (typeof value !== 'boolean') throw invalid()
+      return value
+    })
+  }
+  for (const need of Object.keys(needs) as Need[]) state.hero.needs[need] = number(stats[need], 0, 100)
+  state.hero.queue = list(hero.queue, 12).map((value): Order => {
+    const job = record(value)
+    const action = choice(job.action, Object.keys(actions) as ActionKey[])
+    if (typeof job.automatic !== 'boolean') throw invalid()
+    return { action, target: choice(job.target, Object.keys(sites).filter(id => id !== 'guest')),
+      automatic: job.automatic, progress: number(job.progress, 0, actions[action].hours) }
+  })
+  if (state.hero.queue.some((job, index) => job.automatic && index !== 0)) throw invalid()
+  const parcels = record(input.plots)
+  for (const plot of plots) {
+    const saved = record(parcels[plot.id])
+    const stages: PlotStage[] = plot.use === 'garden' ? ['tilled', 'sown']
+      : modern ? Object.keys(dwelling) as DwellingPhase[] : ['foundation', 'walls', 'rafters', 'roof']
+    state.plots[plot.id] = { stage: choice(saved.stage, [...clearing, ...stages]), readyAt: number(saved.readyAt) }
+  }
+  if (!modern && state.plots.cabin.stage === 'empty' && state.hero.queue.some(job => job.target === 'cabin' && job.action === 'foundation')) {
+    state.plots.cabin.stage = 'hutFooting'
+  }
+  state.trees = list(input.trees, state.trees.length, true).map(value => choice(value, ['tree', 'stump', 'cleared'] as const))
+  state.bushes = list(input.bushes, state.bushes.length, true).map(value => number(value))
+  if (modern) {
+    if (input.wildlifeEncounter !== undefined) {
+      const encounter = record(input.wildlifeEncounter)
+      const kind = choice(encounter.kind, Object.keys(wildlifeEvents) as WildlifeEventId[])
+      state.wildlifeEncounter = kind === 'wolfAttack' ? { kind, lost: choice(encounter.lost, livestockActions) } : { kind }
+    }
+    state.mushrooms = list(input.mushrooms, state.mushrooms.length, true).map(value => number(value))
+    state.orchardReadyAt = input.orchardReadyAt === null ? null : number(input.orchardReadyAt)
+    const savedBuildings = record(input.buildings)
+    for (const id of buildingIds) {
+      const value = savedBuildings[id]
+      if (value === undefined && ['mill', 'cart', 'chopping', 'bench', 'barrel'].includes(id)) continue
+      state.buildings[id] = number(value, 0, buildings[id].phases.length, true)
+    }
+    state.stoveLevel = choice(input.stoveLevel ?? 1, [1, 2, 3, 4] as const)
+    state.stoveHours = number(input.stoveHours ?? 0)
+    if (input.tableSet !== undefined && typeof input.tableSet !== 'boolean') throw invalid()
+    state.tableSet = input.tableSet ?? false
+    if (input.produceReadyAt !== undefined) {
+      const produce = record(input.produceReadyAt)
+      for (const action of ['milkAnimals', 'collectEggs', 'collectHoney', 'shearSheep'] as const) {
+        if (produce[action] !== undefined) state.produceReadyAt[action] = number(produce[action])
+      }
+    }
+    if (input.gateOverride !== null && typeof input.gateOverride !== 'boolean') throw invalid()
+    state.gateOverride = input.gateOverride
+    const livestock = record(input.livestock)
+    for (const action of livestockActions) {
+      if (livestock[action] !== undefined) state.livestock[action] = number(livestock[action], 0, state.hours)
+    }
+  }
+  const guest = record(input.guest)
+  const phase = choice(guest.phase, visits)
+  const guestPosition = point(guest.position)
+  state.guest = { phase, position: legacy ? { ...(phase === 'waiting' || phase === 'leaving' ? guestPlace : entrance) } : guestPosition }
+  return state
+}
+
+export function save(id: SaveId, state: GameState) {
+  localStorage.setItem(key(id), JSON.stringify(state))
+}
+
+export function load(id: SaveId): GameState | undefined {
+  const content = localStorage.getItem(key(id))
+  return content === null ? undefined : decode(content)
+}
+
+export function slotDescription(id: SaveId) {
+  try {
+    const state = load(id)
+    if (!state) return 'Порожньо'
+    const date = calendar(state.hours)
+    return `${date.date} · ${date.time}`
+  } catch { return 'Недоступне збереження' }
+}
+
+export function exportSave(state: GameState) {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' }))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = 'hutsulska-grazhda.json'
+  link.click()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+}

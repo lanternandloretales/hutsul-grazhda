@@ -1,0 +1,134 @@
+import type { GameState } from '../core/state'
+import { transfer } from '../entities/inventory'
+import { actionPrice, boulderIndex, bushIndex, food, fuel, getCost, mushroomIndex, treeIndex, type ActionKey } from './actions'
+import { isLivestockAction } from './animals'
+import { buildings, dwellingPhase, hayCapacity } from './construction'
+import type { BuildingId } from '../world/map'
+
+export function stoke(state: GameState) {
+  const kind = fuel(state)
+  if (!kind) return
+  state.stock[kind]--
+  state.fireHours += kind === 'wood' ? 3 : kind === 'wetWood' ? 2 : 1
+}
+
+export function finish(state: GameState, id: string, key: ActionKey) {
+  const plot = state.plots[id]
+  transfer(state.stock, getCost(key), -1)
+  state.money -= actionPrice(key)
+  if (isLivestockAction(key)) {
+    state.livestock[key] = state.hours
+    return
+  }
+  if (plot && dwellingPhase(key)) {
+    plot.stage = key
+    return
+  }
+  const building = id as BuildingId
+  if (buildings[building]?.phases[state.buildings[building]]?.action === key) {
+    state.buildings[building]++
+    if (building === 'shrine') state.honor += 3
+    return
+  }
+  const steppe = state.family.spouseType === 'steppe' ? 1 : 0
+  const polissia = state.family.spouseType === 'polissia' ? 1 : 0
+  const carpathian = state.family.spouseType === 'carpathian' ? 1 : 0
+  switch (key) {
+    case 'chop':
+      if (plot) plot.stage = 'stump'
+      else state.trees[treeIndex(id)] = 'stump'
+      transfer(state.stock, { logs: 4, brush: 2 })
+      break
+    case 'uproot':
+      if (plot) plot.stage = 'rocks'
+      else state.trees[treeIndex(id)] = 'cleared'
+      state.stock.wood++
+      break
+    case 'clear':
+      if (plot) {
+        plot.stage = 'empty'
+        state.stock.stone += 8
+      } else {
+        state.boulders[boulderIndex(id)] = true
+        state.stock.stone += 3
+      }
+      break
+    case 'forage':
+      state.bushes[bushIndex(id)] = state.hours + 72
+      transfer(state.stock, { berries: 3 + polissia, herbs: 1 + polissia })
+      break
+    case 'pickMushrooms':
+      state.mushrooms[mushroomIndex(id)] = state.hours + 48
+      state.stock.mushrooms += 3 + polissia
+      break
+    case 'plantApple': state.orchardReadyAt = state.hours + 120; break
+    case 'pickApples':
+      state.orchardReadyAt = state.hours + 96
+      state.stock.apples += 5
+      break
+    case 'split': state.stock.wetWood += 4; break
+    case 'fuel': stoke(state); break
+    case 'eat': {
+      const kind = food(state, id)
+      if (!kind) break
+      state.stock[kind]--
+      state.hero.needs.satiety += kind === 'berries' ? 13 : 23
+      break
+    }
+    case 'heal': state.hero.needs.health += 22; break
+    case 'till': plot.stage = 'tilled'; break
+    case 'sow':
+      plot.stage = 'sown'
+      plot.readyAt = state.hours + 36
+      break
+    case 'harvest':
+      plot.stage = 'tilled'
+      plot.readyAt = 0
+      transfer(state.stock, { potato: 9, seed: 2 })
+      break
+    case 'gatherHay': state.stock.hay = Math.min(hayCapacity, state.stock.hay + hayCapacity / 2 + steppe); break
+    case 'drawWater': state.stock.water += 2; break
+    case 'sellBerries': state.money += 5 + steppe; break
+    case 'sellMushrooms': state.money += 8 + steppe; break
+    case 'sellPotatoes': state.money += 12 + steppe; break
+    case 'buyLogs': state.stock.logs += 4; break
+    case 'buyStone': state.stock.stone += 4; break
+    case 'stoveWhitewash': state.stoveLevel = 2; break
+    case 'stoveTileBand': state.stoveLevel = 3; break
+    case 'stoveFullTile': state.stoveLevel = 4; break
+    case 'lightStove': {
+      const kind = fuel(state)
+      if (kind) {
+        state.stock[kind]--
+        state.stoveHours += (kind === 'wood' ? 4 : kind === 'wetWood' ? 3 : 2) + state.stoveLevel - 1
+      }
+      break
+    }
+    case 'bake': state.stock.bread += 2; break
+    case 'spin': state.stock.yarn += 2; break
+    case 'weave':
+      state.stock.lizhnyk += 1 + carpathian
+      state.honor += carpathian
+      break
+    case 'millFlour': state.stock.flour += 3; break
+    case 'collectHoney':
+      state.stock.honey += state.buildings.apiary === 2 ? 3 : 1
+      state.produceReadyAt[key] = state.hours + 48
+      break
+    case 'collectEggs':
+      state.stock.eggs += 2
+      state.produceReadyAt[key] = state.hours + 24
+      break
+    case 'milkAnimals':
+      state.stock.milk += 2 + steppe
+      state.produceReadyAt[key] = state.hours + 24
+      break
+    case 'shearSheep':
+      state.stock.wool += 3
+      state.produceReadyAt[key] = state.hours + 72
+      break
+    case 'makeCheese': state.stock.cheese += 2; break
+    case 'dryApples': state.stock.driedApples += 2; break
+    case 'makeTools': state.stock.tools++; break
+  }
+}
