@@ -72,13 +72,13 @@ button:focus-visible { outline: 2px solid #e1ab64; outline-offset: -3px; }
 .clock strong { font-variant-numeric: tabular-nums; }
 .speeds, .holdings { display: flex; align-items: center; }
 .speeds { gap: 2px; }
-.speeds button, .menus button, .cancel-job, .queue-count {
+.speeds button, .settings-toggle, .menus button, .cancel-job, .queue-count {
   background: #31251d72;
   border: 1px solid #b28b5b55;
   border-radius: 5px;
 }
-.speeds button { min-width: 34px; height: 34px; font-weight: 600; }
-.speeds button[aria-pressed="true"], .menus button[aria-expanded="true"] {
+.speeds button, .settings-toggle { min-width: 34px; height: 34px; font-weight: 600; }
+.speeds button[aria-pressed="true"], .settings-toggle[aria-expanded="true"], .menus button[aria-expanded="true"] {
   background: #d2a46b;
   border-color: #f0c68d;
   color: #38281d;
@@ -202,6 +202,12 @@ button:focus-visible { outline: 2px solid #e1ab64; outline-offset: -3px; }
 }
 .panel-heading { display: flex; align-items: center; justify-content: space-between; gap: 7px; }
 .panel-heading h2 { font: bold 21px/1.1 Georgia, serif; margin: 0; }
+.atmosphere-settings { display: grid; grid-template-columns: 1fr 1.5fr; align-items: center; gap: 5px 8px; border: 1px solid #b89a71; border-radius: 5px; margin: 8px 0 0; padding: 5px 8px 8px; }
+.atmosphere-settings legend { padding-inline: 4px; font-weight: 600; }
+.atmosphere-settings select {
+  min-width: 0; min-height: 44px; font: inherit; color: inherit; background: #f4e8d0;
+  border: 1px solid #a78055; border-radius: 5px; padding-inline: 6px;
+}
 .subtitle { color: #684b33; margin: 2px 0 9px; font-size: 13px; }
 .panel-actions, .dialog-choices { display: grid; gap: 5px; }
 .parchment button:not(.tip) { border: 1px solid #a78055; border-radius: 5px; min-height: 33px; background: #f1e5c95f; padding: 5px 8px; }

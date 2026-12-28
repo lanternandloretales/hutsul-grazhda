@@ -6,8 +6,8 @@
 
 | Вузол | Файли | Стани |
 | --- | --- | --- |
-| Весняний схил | `terrain/slope_spring.png` | Намальована карта з потічком праворуч. Файл має розширення `.png`, вміст закодовано як JPEG. |
-| Смереки | `nature/spruce_1.png`, `nature/spruce_2.png`, `nature/stump.png` | Після рубки лишається пень. Корчування прибирає його і звільняє місце. |
+| Сезонні схили | `terrain/slope_spring.png`, `terrain/slope_summer.png`, `terrain/slope_autumn.png`, `terrain/slope_winter.png` | Чотири карти 2720 × 1530 з однаковими координатами і потічком праворуч. Файли мають розширення `.png`, вміст закодовано як JPEG. |
+| Смереки | `nature/spruce_1.png`, `nature/spruce_2.png`, `nature/spruce_1_winter.png`, `nature/spruce_2_winter.png`, `nature/stump.png` | Узимку завантажуються засніжені варіанти. Після рубки лишається пень. |
 | Листяний ліс | `nature/beech_<season>.png`, `nature/maple_<season>.png`, `nature/birch_<season>.png`, `nature/birch_grove_<season>.png` | `summer` навесні й улітку, `autumn` восени, `winter` узимку. |
 | Валуни | `nature/boulder.png` | Зникають після розчищення, дають камінь. |
 | Афини й трави | `nature/berries_herbs.png` → `nature/berries_herbs_empty.png` | Після збору кущ відновлюється через 72 ігрові години. |

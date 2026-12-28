@@ -1,13 +1,13 @@
 import { calendar, seasonAt, secondsPerDay } from './calendar'
 import { weatherAt } from './weather'
 import type { GameState } from './state'
-import { actions, blocked, needsTorch, sitePosition, sites, torchFuel, type ActionKey } from '../systems/actions'
+import { actions, blocked, getCost, needsTorch, sitePosition, sites, torchFuel, type ActionKey } from '../systems/actions'
 import { finish, stoke } from '../systems/homestead'
 import { distance, entrance, fire, guestPlace, heroStart, mapSize, route, trees, type Point } from '../world/map'
 import { walkPath } from '../world/navigation'
 import type { Order } from '../entities/person'
 import { isNight } from '../systems/animals'
-import { hasInterior, hasShelter } from '../systems/construction'
+import { construction, hasInterior } from '../systems/construction'
 import { wildlifeEncounterAtHour } from '../systems/wildlife'
 
 const step = 1 / 60
@@ -18,39 +18,39 @@ export function order(state: GameState, target: string, action: ActionKey): stri
   const reason = blocked(state, target, action)
   if (reason) return reason
   const queue = state.hero.queue
-  if (queue.length >= 12) return 'Черга заповнена.'
-  if (queue.some(job => job.action === action && job.target === target && !job.automatic) && action !== 'split' && action !== 'fuel') {
-    return 'Цей наказ уже в черзі.'
+  const wakesHero = queue[0]?.action === 'sleep' && action !== 'sleep'
+  const duplicate = action === 'split' || action === 'fuel' ? -1
+    : queue.findIndex(job => job.action === action && job.target === target)
+  if (wakesHero) {
+    const next = duplicate >= 0 ? queue.splice(duplicate, 1)[0] : { action, target, progress: 0, automatic: false }
+    queue.splice(0, 1, next)
+  } else {
+    if (duplicate >= 0) return 'Цей наказ уже в черзі.'
+    if (queue.length >= 12) return 'Черга заповнена.'
+    queue.push({ action, target, progress: 0, automatic: false })
   }
-  if (queue[0]?.automatic) queue.shift()
-  queue.push({ action, target, progress: 0, automatic: false })
-}
-
-function routine(state: GameState): Order | undefined {
-  const { needs } = state.hero
-  const shelter = hasShelter(state.plots.cabin.stage) ? 'cabin' : 'tent'
-  const tryOrder = (target: string, action: ActionKey): Order | undefined =>
-    blocked(state, target, action) ? undefined : { target, action, progress: 0, automatic: true }
-  if (needs.satiety < 43) {
-    const meal = tryOrder(shelter, 'eat')
-    if (meal) return meal
-    const index = state.bushes.findIndex(readyAt => readyAt <= state.hours)
-    if (index >= 0) return tryOrder(`bush-${index}`, 'forage')
-  }
-  if (needs.warmth < 52) {
-    const warm = tryOrder('fire', 'warm')
-    if (warm) return warm
-    if (state.stock.logs > 0 && (!needsTorch(state, 'fire', 'split') || state.torchHours > 0 || torchFuel(state))) return tryOrder('fire', 'split')
-    const index = state.trees.indexOf('tree')
-    if (index >= 0 && (!needsTorch(state, `tree-${index}`, 'chop') || state.torchHours > 0 || torchFuel(state))) {
-      return tryOrder(`tree-${index}`, 'chop')
-    }
-  }
-  if (needs.rest < 38) return tryOrder(shelter, 'sleep')
-  if (needs.health < 55) return tryOrder(shelter, 'heal')
 }
 
 interface Movement { destination?: Point; path: Point[] }
+interface WorkMovement extends Movement { job?: Order }
+
+function walkToWork(state: GameState, job: Order, movement: WorkMovement) {
+  const { position } = state.hero
+  const target = job.target === 'fire' ? heroStart : sitePosition(state, job.target)
+  if (movement.job !== job || movement.destination !== target) {
+    movement.job = job
+    movement.destination = target
+    const approach = job.action === 'chop' || job.action === 'uproot' || job.action === 'split' && job.target !== 'fire'
+      || Object.hasOwn(construction, job.action)
+    const destination = approach ? {
+      x: target.x + (position.x < target.x ? -.65 : .65),
+      y: target.y + .28,
+    } : target
+    movement.path = route(position, destination)
+  }
+  return followPath(position, movement.path, step * 17)
+}
+
 function walk(position: Point, destination: Point, movement: Movement, stride: number): boolean {
   if (movement.destination !== destination) {
     movement.destination = destination
@@ -76,7 +76,7 @@ function followPath(position: Point, path: Point[], stride: number): boolean {
 export function createLoop(notify: Notice) {
   let remainder = 0
   let manualPath: Point[] = []
-  const heroPath: Movement = { path: [] }
+  const heroPath: WorkMovement = { path: [] }
   const guestPath: Movement = { path: [] }
   return {
     get moving() { return manualPath.length > 0 },
@@ -86,7 +86,10 @@ export function createLoop(notify: Notice) {
       heroPath.destination = guestPath.destination = undefined
     },
     move(state: GameState, destination: Point, painted: boolean) {
-      manualPath = walkPath(state, destination, painted)
+      const path = walkPath(state, destination, painted)
+      if (!path.length) return
+      manualPath = path
+      state.hero.queue.length = 0
       heroPath.destination = undefined
       return manualPath.at(-1)
     },
@@ -102,7 +105,7 @@ export function createLoop(notify: Notice) {
   }
 }
 
-function tick(state: GameState, heroPath: Movement, guestPath: Movement, manualPath: Point[], notify: Notice) {
+function tick(state: GameState, heroPath: WorkMovement, guestPath: Movement, manualPath: Point[], notify: Notice) {
   const previousTime = state.hours
   const previousHour = Math.floor(previousTime % 24)
   const wasNight = isNight(state.hours)
@@ -118,11 +121,12 @@ function tick(state: GameState, heroPath: Movement, guestPath: Movement, manualP
     if (currentHour === 0 && seasonAt(previousTime) !== seasonAt(state.hours)) regrowForest(state)
   }
   const weather = weatherAt(state.hours)
+  const precipitation = weather === 'rain' || weather === 'snow'
   state.fireHours = Math.max(0, state.fireHours - step)
   state.stoveHours = Math.max(0, state.stoveHours - step)
   state.torchHours = Math.max(0, state.torchHours - step)
   if (!state.stock.wetWood) state.woodDrying = 0
-  if (state.stock.wetWood && weather !== 'rain') {
+  if (state.stock.wetWood && !precipitation) {
     state.woodDrying += step
     if (state.woodDrying >= 8) {
       state.woodDrying -= 8
@@ -131,10 +135,6 @@ function tick(state: GameState, heroPath: Movement, guestPath: Movement, manualP
   }
 
   const walking = manualPath.length > 0
-  if (!walking && !hero.queue.length) {
-    const job = routine(state)
-    if (job) hero.queue.push(job)
-  }
   const job = hero.queue[0]
   let sleeping = false
   let resting = false
@@ -144,23 +144,22 @@ function tick(state: GameState, heroPath: Movement, guestPath: Movement, manualP
     const reason = blocked(state, job.target, job.action)
     if (reason && !(job.action === 'warm' && job.progress > 0)) {
       hero.queue.shift()
-      if (!job.automatic) notify(reason)
-    } else if (walk(hero.position, job.target === 'fire' ? heroStart : sitePosition(state, job.target), heroPath, step * 17)) {
+      notify(reason)
+    } else if (walkToWork(state, job, heroPath)) {
       const nightWork = needsTorch(state, job.target, job.action)
-      if (!nightWork || lightTorch(state)) {
-        if (job.action === 'warm' && state.fireHours < .15) stoke(state)
-        sleeping = job.action === 'sleep'
-        resting = job.action === 'restBench'
-        job.progress += step
-        if (job.progress + 1e-8 >= actions[job.action].hours) {
-          finish(state, job.target, job.action)
-          hero.queue.shift()
-          const risky = nightWork && ['chop', 'uproot', 'split', 'rafters', 'roof'].includes(job.action)
-          if (risky && Math.round(state.hours * 60) % 7 === 0) {
-            hero.needs.health -= 8
-            notify(`${hero.name} забився за нічною роботою.`)
-          } else if (!job.automatic) notify(`Виконано · ${actions[job.action].name}`)
-        }
+      if (nightWork) lightTorch(state, job.action)
+      if (job.action === 'warm' && state.fireHours < .15) stoke(state)
+      sleeping = job.action === 'sleep'
+      resting = job.action === 'restBench'
+      job.progress += step
+      if (job.progress + 1e-8 >= actions[job.action].hours) {
+        finish(state, job.target, job.action)
+        hero.queue.shift()
+        const risky = nightWork && ['chop', 'uproot', 'split', 'rafters', 'roof'].includes(job.action)
+        if (risky && Math.round(state.hours * 60) % 7 === 0) {
+          hero.needs.health -= 8
+          notify(`${hero.name} забився за нічною роботою.`)
+        } else notify(`Виконано · ${actions[job.action].name}`)
       }
     }
   } else {
@@ -175,17 +174,16 @@ function tick(state: GameState, heroPath: Movement, guestPath: Movement, manualP
   const cold = night ? 14 : 5
   const seasonalCold = calendarSeasonCold(state.hours)
   const warmth = (nearFire ? 20 : 0) + (nearStove ? 20 + state.stoveLevel * 2 : 0)
-  needs.warmth = clamp(needs.warmth + (warmth - (sleeping ? cold * .15 : cold + seasonalCold + (weather === 'rain' ? 2 : 0))) * step)
+  needs.warmth = clamp(needs.warmth + (warmth - (sleeping ? cold * .15 : cold + seasonalCold + (precipitation ? 2 : 0))) * step)
   const hardship = Math.min(needs.satiety, needs.warmth, needs.rest) < 20
   needs.health = clamp(needs.health + (hardship ? -1.6 : sleeping ? 2.5 : needs.satiety > 50 ? .7 : 0) * step)
   if (needs.health === 0) {
     hero.queue.length = 0
     manualPath.length = 0
     heroPath.destination = undefined
-    Object.assign(hero.position, hasShelter(state.plots.cabin.stage) ? sites.cabin : sites.tent)
     Object.assign(needs, { health: 45, rest: 45, warmth: 60, satiety: Math.max(28, needs.satiety) })
     state.honor = Math.max(-100, state.honor - 1)
-    notify(`${hero.name} знесилився й відлежався під дахом.`)
+    notify(`${hero.name} знесилився й перепочив на місці.`)
   }
 
   if (guest.phase === 'pending' && state.hours >= 33) guest.phase = 'arriving'
@@ -212,13 +210,12 @@ function transferOneLog(state: GameState) {
   state.stock.wood++
 }
 
-function lightTorch(state: GameState) {
-  if (state.torchHours > 0) return true
-  const material = torchFuel(state)
-  if (!material) return false
+function lightTorch(state: GameState, action: ActionKey) {
+  if (state.torchHours > 0) return
+  const material = torchFuel(state, getCost(action))
+  if (!material) return
   state.stock[material]--
   state.torchHours = 3
-  return true
 }
 
 let cachedDay = -1

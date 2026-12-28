@@ -109,6 +109,7 @@ export function decode(json: string): GameState {
       automatic: job.automatic, progress: number(job.progress, 0, actions[action].hours) }
   })
   if (state.hero.queue.some((job, index) => job.automatic && index !== 0)) throw invalid()
+  if (state.hero.queue[0]?.automatic) state.hero.queue.shift()
   const parcels = record(input.plots)
   for (const plot of plots) {
     const saved = record(parcels[plot.id])

@@ -1,10 +1,11 @@
-import { Assets, Container, Graphics, Text, type Texture } from 'pixi.js'
+import { Assets, Container, Graphics, Sprite, Text, type Texture } from 'pixi.js'
+import type { Season } from '../core/calendar'
 import { boulders, bridgeRow, buildingSites, forest as forestPoint, home, mapSize, meadow as meadowPoint, mushrooms, orchard, project, riverX, trees, plots, bushes, tent, fire, distance, yardPropSlots, type Point } from '../world/map'
 import { pine, poly, rock, shadow } from './art'
-import { terrainPath } from './assetPaths'
+import { terrainPaths } from './assetPaths'
 
-export async function loadSlope() {
-  const path = `./assets/${terrainPath}`
+export async function loadSlope(season: Season) {
+  const path = `./assets/${terrainPaths[season]}`
   const url = new URL(path, document.baseURI)
   try {
     return await Assets.load<Texture>(path)
@@ -13,6 +14,58 @@ export async function loadSlope() {
     const response = await fetch(url, { method: 'HEAD' }).catch(() => undefined)
     if (response?.status === 404 || response?.status === 410) return undefined
     throw error
+  }
+}
+
+export class SeasonalSlope {
+  private base: Sprite
+  private incoming: Sprite
+  private requested: Season
+  private ready = new Map<Season, Texture>()
+  private warming = new Set<Season>()
+  private fade = 1
+
+  constructor(ground: Container, private size: { width: number; height: number }, public season: Season, texture: Texture,
+    private prepareTrees: (season: Season) => Promise<unknown>) {
+    this.requested = season
+    this.ready.set(season, texture)
+    this.base = new Sprite(texture)
+    this.incoming = new Sprite(texture)
+    this.incoming.visible = false
+    ground.addChild(this.base, this.incoming)
+  }
+
+  update(requested: Season, dt: number) {
+    if (requested !== this.requested) {
+      this.requested = requested
+      if (!this.warming.has(requested) && !this.ready.has(requested)) {
+        this.warming.add(requested)
+        void Promise.all([loadSlope(requested), this.prepareTrees(requested)]).then(([texture]) => {
+          if (texture) this.ready.set(requested, texture)
+        }).catch(() => { /* loadSlope reports the failing asset; retain the last ready map. */ })
+          .finally(() => this.warming.delete(requested))
+      }
+    }
+    if (this.fade < 1) {
+      this.fade = Math.min(1, this.fade + dt)
+      this.incoming.alpha = this.fade * this.fade * (3 - 2 * this.fade)
+      if (this.fade === 1) {
+        this.setTexture(this.base, this.incoming.texture)
+        this.incoming.visible = false
+      }
+    }
+    const texture = this.ready.get(requested)
+    if (this.fade === 1 && texture && this.season !== requested) {
+      this.setTexture(this.incoming, texture)
+      this.incoming.alpha = this.fade = 0
+      this.incoming.visible = true
+      this.season = requested
+    }
+  }
+
+  private setTexture(sprite: Sprite, texture: Texture) {
+    sprite.texture = texture
+    sprite.setSize(this.size.width, this.size.height)
   }
 }
 

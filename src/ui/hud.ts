@@ -1,7 +1,7 @@
-import { calendar, holidayAt } from '../core/calendar'
+import { calendar, holidayAt, seasons, type Season } from '../core/calendar'
 import { exportSave, saveIds, saveTitle, slotDescription, type SaveId } from '../core/saves'
 import type { GameState, Speed } from '../core/state'
-import { weatherAt, weatherNames } from '../core/weather'
+import { dayPartHours, dayParts, previewWeather, weatherAt, weatherNames, type AtmospherePreview } from '../core/weather'
 import { dialect, foodCount, fuelCount, goods, tableFoods, type Good } from '../entities/inventory'
 import { brides, isBride, suggestedName, type BrideId, type FamilyEvent } from '../entities/family'
 import { needs, type Need } from '../entities/person'
@@ -9,7 +9,7 @@ import type { SpriteKey } from '../render/assetPaths'
 import { currency, itemArt } from '../render/itemArt'
 import type { SpriteLibrary } from '../render/sprites'
 import { heroAsset, spouseAsset, treeName } from '../render/variants'
-import { actionPrice, actions, blocked, food, getCost, needsTorch, siteActions, torchFuel, treeIndex, type ActionKey } from '../systems/actions'
+import { actionPrice, actions, blocked, food, getCost, siteActions, treeIndex, type ActionKey } from '../systems/actions'
 import { gateOpen, livestockActions, livestockOffers } from '../systems/animals'
 import { buildings, buildingStage, constructionLock, dwelling, dwellingPhase, hasInterior, hasShelter, hayCapacity, stageHints } from '../systems/construction'
 import { interiorTargetAvailable, interiorTargets, roomLevel, stoveNames, type InteriorTarget } from '../systems/interior'
@@ -19,9 +19,9 @@ import { wildlifeEvents } from '../systems/wildlife'
 import { buildingIds, plots, yardProps, type BuildingId, type YardProp } from '../world/map'
 import { NameDialog } from './names'
 
-type Menu = 'build' | 'store' | 'craft' | 'travel' | 'home' | 'family' | 'saves'
+type Menu = keyof typeof menus | 'settings'
 type FamilyMember = 'hero' | 'spouse' | number
-const menus: Record<Menu, [string, string, string]> = {
+const menus = {
   build: ['⌂', 'Будівництво', 'Житло, город і господарські споруди'],
   store: ['▤', 'Комора', 'Запаси в торбі та біля намету'],
   craft: ['⚒', 'Ремесла', 'Хатні й дворові ремесла'],
@@ -93,6 +93,7 @@ function inventory(state: GameState, keys: readonly Good[]) {
 
 export interface HudCallbacks {
   state: () => GameState
+  visualSeason: () => Season
   speed: (speed: Speed) => void
   target: (id: string, fromMenu?: boolean) => void
   toggleGate: () => void
@@ -115,6 +116,7 @@ export interface HudCallbacks {
 }
 
 export class Hud {
+  readonly atmospherePreview: AtmospherePreview = {}
   private panel: HTMLElement
   private guest: HTMLDialogElement
   private tooltip: HTMLElement
@@ -145,6 +147,7 @@ export class Hud {
         <div class="speeds" role="group" aria-label="Швидкість часу">
           ${button('Ⅱ', 'data-speed="0" aria-label="Пауза"')}${[1, 2, 4].map(speed => button(`${speed}×`, `data-speed="${speed}" aria-label="Швидкість ${speed}×"`)).join('')}
         </div>
+        ${button('⚙', 'class="settings-toggle" data-menu="settings" aria-label="Налаштування" aria-expanded="false"')}
         <div class="holdings">
           ${help(art('item_florins', 'holding-icon') + '<span data-money></span>', '1 ринський дорівнює 60 крейцарам. Дрібний обмін у грі враховує чверті крейцара.', 'holding money')}
           ${help('<span aria-hidden="true">✦</span><span class="stat-label">Честь</span><strong data-honor></strong>', 'Честь у горах. Відповіді в розмові з гостем змінюють вашу репутацію.', 'holding')}
@@ -208,6 +211,16 @@ export class Hud {
       this.dismissWildlife()
     })
     root.addEventListener('click', event => this.onClick(event))
+    this.panel.addEventListener('change', event => {
+      const control = event.target
+      if (!(control instanceof HTMLSelectElement)) return
+      const { value } = control
+      const preview = this.atmospherePreview
+      if (control.dataset.preview === 'season') preview.season = seasons.find(season => season === value)
+      if (control.dataset.preview === 'weather') preview.weather = previewWeather.find(weather => weather === value)
+      if (control.dataset.preview === 'time') preview.time = Object.keys(dayParts).find(part => part === value) as keyof typeof dayParts | undefined
+      this.updated(this.callbacks.state())
+    })
     root.addEventListener('pointerover', event => {
       if (event.pointerType !== 'mouse' || this.pinnedTip) return
       const tip = this.tipTarget(event.target)
@@ -237,12 +250,15 @@ export class Hud {
   updated(state: GameState) {
     this.get('[data-swap]').hidden = this.indoors || !yardProps.some(id => state.buildings[id] > 0)
     const date = calendar(state.hours)
-    const weather = weatherAt(state.hours)
+    const season = this.callbacks.visualSeason()
+    const preview = this.atmospherePreview
+    const weather = preview.weather ?? weatherAt(state.hours, season)
+    const previewHour = preview.time ? dayPartHours[preview.time] : undefined
     this.set('[data-date]', date.date)
-    this.set('[data-season]', date.season)
+    this.set('[data-season]', season)
     this.set('[data-weather]', weatherNames[weather])
-    this.set('[data-time]', date.time)
-    this.set('[data-sun]', date.night ? '☾' : '☀')
+    this.set('[data-time]', previewHour === undefined ? date.time : `${String(previewHour).padStart(2, '0')}:00`)
+    this.set('[data-sun]', (previewHour === undefined ? date.night : preview.time === 'night') ? '☾' : '☀')
     const florins = Math.floor(state.money / 60)
     this.set('[data-money]', `${florins ? `${florins} р. ` : ''}${fmt.format(state.money % 60)} кр.`)
     this.library.show(this.get('.holding.money .holding-icon'), state.money >= 60 ? 'item_florins'
@@ -251,7 +267,7 @@ export class Hud {
     this.set('[data-fuel]', String(fuelCount(state.stock)))
     this.set('[data-food]', String(foodCount(state.stock)))
     this.set('[data-hero-name]', state.hero.name)
-    this.library.show(this.get('[data-hero] .slot-art'), heroAsset(state, 'portrait', this.eventOpen))
+    this.library.show(this.get('[data-hero] .slot-art'), heroAsset(state, 'portrait', this.eventOpen, season))
     const spouse = this.get<HTMLButtonElement>('[data-spouse]')
     spouse.hidden = !state.family.spouse
     if (state.family.spouse) {
@@ -259,10 +275,10 @@ export class Hud {
       spouse.setAttribute('aria-label', `Поговорити з ${state.family.spouse}`)
       let image = spouse.querySelector<HTMLImageElement>('.slot-art')
       if (!image) {
-        spouse.querySelector('.portrait-card')!.insertAdjacentHTML('beforeend', art(spouseAsset(state, 'portrait')))
+        spouse.querySelector('.portrait-card')!.insertAdjacentHTML('beforeend', art(spouseAsset(state, 'portrait', this.eventOpen, season)))
         image = spouse.querySelector<HTMLImageElement>('.slot-art')!
       }
-      this.library.show(image, spouseAsset(state, 'portrait', this.eventOpen))
+      this.library.show(image, spouseAsset(state, 'portrait', this.eventOpen, season))
     }
     this.card.setAttribute('aria-label', `Вибрати героя (${state.hero.name})`)
     if (this.lastSpeed !== state.speed) {
@@ -319,7 +335,7 @@ export class Hud {
     this.guest.dataset.event = 'visit'
     this.guest.innerHTML = `
       <div class="panel-heading"><h2 id="visitor-title">${visitorName}</h2>${button('×', 'data-close-guest class="close" aria-label="Закрити розмову"')}</div>
-      <div class="dialog-character">${portraitCard(heroAsset(state, 'portrait', this.eventOpen))}<p class="subtitle">Сусідній ${help('ґазда', 'Господар дому й землі.')}</p></div>
+      <div class="dialog-character">${portraitCard(heroAsset(state, 'portrait', this.eventOpen, this.callbacks.visualSeason()))}<p class="subtitle">Сусідній ${help('ґазда', 'Господар дому й землі.')}</p></div>
       <blockquote>Слава Ісусу! Я Петро з-за потічка. То тебе звати ${escapeText(state.hero.name)}? Як маєш чим пригостити подорожнього, сядемо біля вогню. А як ні — то я й слову радий.</blockquote>
       <div class="dialog-choices">
         ${button(`${replies.share}<small>−1 їжа · +4 дрова · +3 борошна · +3 Честь</small>`, 'data-reply="share"', !food(state))}
@@ -365,7 +381,7 @@ export class Hud {
     const holiday = holidayAt(state.hours)
     this.guest.innerHTML = `
       <div class="panel-heading"><h2 id="visitor-title">${escapeText(spouse)}</h2>${button('×', 'data-close-guest class="close" aria-label="Закрити розмову"')}</div>
-      <div class="dialog-character">${portraitCard(spouseAsset(state, 'portrait', this.eventOpen))}
+      <div class="dialog-character">${portraitCard(spouseAsset(state, 'portrait', this.eventOpen, this.callbacks.visualSeason()))}
         <div><p>${holiday ? `Нині свято, ${escapeText(state.hero.name)}. Зайдімо до хати.`
           : `Добридень, ${escapeText(state.hero.name)}. Як там робота?`}</p><p class="subtitle">${brides[spouseType ?? 'carpathian'].bonus}</p></div></div>
       ${button('Змінити ім’я', 'data-edit-name="spouse"')}`
@@ -481,13 +497,16 @@ export class Hud {
     if (this.panel.hidden) return
     if (currentMenu === 'saves' && !force && this.panelMarkup.includes('class="save-slots"')) return
     const content = this.target ? this.targetMarkup(state, this.target) : this.menuMarkup(state, currentMenu!)
-    if (force || content !== this.panelMarkup) {
+    if (content !== this.panelMarkup || (force && currentMenu !== 'settings')) {
       const active = document.activeElement
       const focusData = active instanceof HTMLElement && this.panel.contains(active) ? JSON.stringify(active.dataset) : undefined
       if (this.activeTip && this.panel.contains(this.activeTip)) this.closeTip()
       const scroll = this.panel.scrollTop
       this.panelMarkup = content
       this.panel.innerHTML = content
+      for (const control of this.panel.querySelectorAll<HTMLSelectElement>('select[data-preview]')) {
+        control.value = this.atmospherePreview[control.dataset.preview as keyof AtmospherePreview] ?? ''
+      }
       this.library.paint(this.panel)
       this.panel.scrollTop = scroll
       if (focusData) [...this.panel.querySelectorAll('button')].find(control => JSON.stringify(control.dataset) === focusData)?.focus({ preventScroll: true })
@@ -552,6 +571,18 @@ export class Hud {
   }
 
   private menuMarkup(state: GameState, menu: Menu) {
+    if (menu === 'settings') {
+      const select = (key: keyof AtmospherePreview, label: string, options: [string, string][]) =>
+        `<label for="preview-${key}">${label}</label><select id="preview-${key}" data-preview="${key}">
+          <option value="">Авто</option>${options.map(([value, name]) =>
+          `<option value="${value}">${name}</option>`).join('')}</select>`
+      return this.heading('Налаштування') + `<fieldset class="atmosphere-settings">
+        <legend>Тест атмосфери</legend>
+        ${select('season', 'Сезон', seasons.map(season => [season, season]))}
+        ${select('weather', 'Погода', previewWeather.map(weather => [weather, weatherNames[weather]]))}
+        ${select('time', 'Час доби', Object.entries(dayParts))}
+      </fieldset>`
+    }
     const heading = this.heading(menus[menu][1])
     switch (menu) {
       case 'build': {
@@ -609,8 +640,8 @@ export class Hud {
             ${button('✎', `data-edit-name="${id}" aria-label="Змінити ім’я (${role})"`)}</div>`
         const roomForChild = children.length < 1000
         return heading + `<div class="family-cards">
-          ${card(state.hero.name, 'Герой', 'hero', heroAsset(state, 'portrait'))}
-          ${spouse ? card(spouse, `Дружина · ${brides[spouseType ?? 'carpathian'].name}`, 'spouse', spouseAsset(state, 'portrait')) : ''}
+          ${card(state.hero.name, 'Герой', 'hero', heroAsset(state, 'portrait', false, this.callbacks.visualSeason()))}
+          ${spouse ? card(spouse, `Дружина · ${brides[spouseType ?? 'carpathian'].name}`, 'spouse', spouseAsset(state, 'portrait', false, this.callbacks.visualSeason())) : ''}
           ${children.map((child, index) => card(child.name, child.kind === 'daughter' ? 'Донька' : 'Син', index)).join('')}
           </div><div class="panel-actions">${spouse
             ? roomForChild ? state.furnishings.cradle
@@ -655,10 +686,9 @@ export class Hud {
   private updateQueue(state: GameState) {
     const { hero } = state
     const head = hero.queue[0]
-    const waitingForDawn = head && needsTorch(state, head.target, head.action) && !state.torchHours && !torchFuel(state)
-    const jobStatus = waitingForDawn ? 'До світанку' : head?.progress ? 'Робота' : 'У дорозі'
+    const jobStatus = head?.progress ? head.action === 'sleep' ? 'Сон' : 'Робота' : 'У дорозі'
     const heroLabel = escapeText(hero.name)
-    const markup = head ? `<div class="current-job"><span>${heroLabel} · ${head.automatic ? 'Рутина' : 'Наказ'} · ${jobStatus}</span>
+    const markup = head ? `<div class="current-job"><span>${heroLabel} · Наказ · ${jobStatus}</span>
       <strong>${actions[head.action].name}</strong><div class="job-track"></div></div>
       ${button('×', 'class="cancel-job" data-cancel="0" aria-label="Скасувати поточну роботу"')}
       ${hero.queue.length > 1 ? button(`+${hero.queue.length - 1}`, 'class="queue-count" data-queue-list aria-label="Переглянути чергу наказів"') : ''}`

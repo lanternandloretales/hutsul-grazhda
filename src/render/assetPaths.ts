@@ -1,8 +1,17 @@
-export const terrainPath = 'terrain/slope_spring.png'
+import type { Season } from '../core/calendar'
+
+export const terrainPaths: Record<Season, string> = {
+  Весна: 'terrain/slope_spring.png',
+  Літо: 'terrain/slope_summer.png',
+  Осінь: 'terrain/slope_autumn.png',
+  Зима: 'terrain/slope_winter.png',
+}
 
 export const spritePaths = {
   spruce_1: 'nature/spruce_1.png',
   spruce_2: 'nature/spruce_2.png',
+  spruce_1_winter: 'nature/spruce_1_winter.png',
+  spruce_2_winter: 'nature/spruce_2_winter.png',
   stump: 'nature/stump.png',
   boulder: 'nature/boulder.png',
   berries_herbs: 'nature/berries_herbs.png',

@@ -49,7 +49,7 @@ export class Camera {
     canvas.addEventListener('contextmenu', event => event.preventDefault())
     window.addEventListener('keydown', event => {
       if (!movementKeys.has(event.code) || event.altKey || event.ctrlKey || event.metaKey ||
-        document.querySelector('dialog[open]') || (event.target instanceof HTMLElement && event.target.closest('input, textarea, [contenteditable]'))) return
+        document.querySelector('dialog[open]') || (event.target instanceof HTMLElement && event.target.closest('input, select, textarea, [contenteditable]'))) return
       this.keys.add(event.code)
       event.preventDefault()
     })

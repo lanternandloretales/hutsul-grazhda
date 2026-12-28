@@ -1,8 +1,24 @@
-export const weatherNames = { clear: 'Ясно', rain: 'Дощ', fog: 'Туман' }
+import { seasonAt, type Season } from './calendar'
+
+export const weatherNames = { clear: 'Ясно', rain: 'Дощ', snow: 'Сніг', fog: 'Туман', wind: 'Вітер' }
 export type Weather = keyof typeof weatherNames
 
-export function weatherAt(hours: number): Weather {
+const cycle: Weather[] = ['clear', 'clear', 'clear', 'fog', 'clear', 'rain', 'rain', 'clear', 'fog', 'clear', 'rain']
+
+export function weatherAt(hours: number, season: Season = seasonAt(hours)): Weather {
   const period = Math.floor(hours / 8)
-  const cycle: Weather[] = ['clear', 'clear', 'clear', 'fog', 'clear', 'rain', 'rain', 'clear', 'fog', 'clear', 'rain']
-  return cycle[period % cycle.length]
+  const weather = cycle[period % cycle.length]
+  if (weather === 'rain' && season === 'Зима') return 'snow'
+  if (weather === 'clear' && season === 'Осінь' && period % 3 === 0) return 'wind'
+  return weather
+}
+
+export const previewWeather = ['clear', 'rain', 'snow'] as const
+export const dayParts = { morning: 'Ранок', day: 'День', evening: 'Вечір', night: 'Ніч' }
+export const dayPartHours: Record<keyof typeof dayParts, number> = { morning: 7, day: 12, evening: 19, night: 0 }
+
+export interface AtmospherePreview {
+  season?: Season
+  weather?: typeof previewWeather[number]
+  time?: keyof typeof dayParts
 }

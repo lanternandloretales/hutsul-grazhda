@@ -16,6 +16,10 @@ export class SpriteLibrary {
     return texture
   }
 
+  preload(keys: readonly SpriteKey[]) {
+    return Promise.all(keys.map(key => this.request(key, true)))
+  }
+
   show(element: HTMLImageElement, key: SpriteKey) {
     if (element.dataset.art === key && element.dataset.loadingArt === key) return
     element.dataset.art = element.dataset.loadingArt = key

@@ -3,15 +3,17 @@ const epoch = Date.UTC(1841, 3, 1)
 const dayMs = 86_400_000
 const monthDay = (hours: number) => new Date(epoch + Math.floor(hours / 24) * dayMs)
 
-export function seasonAt(hours: number) {
+export const seasons = ['Весна', 'Літо', 'Осінь', 'Зима'] as const
+export type Season = typeof seasons[number]
+
+export function seasonAt(hours: number): Season {
   const month = monthDay(hours).getUTCMonth()
   return month < 2 || month === 11 ? 'Зима' : month < 5 ? 'Весна' : month < 8 ? 'Літо' : 'Осінь'
 }
 
 export function porciniSeasonAt(hours: number) {
-  const date = monthDay(hours)
-  const month = date.getUTCMonth()
-  return (month === 7 && date.getUTCDate() >= 15) || (month >= 8 && month <= 10)
+  const month = monthDay(hours).getUTCMonth()
+  return month >= 7 && month <= 9
 }
 
 const holidays: Record<number, string> = {

@@ -1,4 +1,5 @@
 import './style.css'
+import { seasonAt } from './core/calendar'
 import { createLoop, order } from './core/game'
 import { decode, load, save, saveTitle } from './core/saves'
 import { newGame, type GameState } from './core/state'
@@ -158,6 +159,7 @@ async function start(root: HTMLElement) {
 
   const hud = new Hud(root, {
     state: () => state,
+    visualSeason: () => scene?.season ?? seasonAt(state.hours),
     speed: value => { state.speed = value; hud.updated(state) },
     target,
     toggleGate,
@@ -248,7 +250,7 @@ async function start(root: HTMLElement) {
   hud.updated(state)
   if (!hasGame) hud.startGame(true)
   if (startupNotice) hud.notify(startupNotice)
-  try { scene = await Scene.create(hud.field, target, moveHero, library) }
+  try { scene = await Scene.create(hud.field, target, moveHero, library, seasonAt(state.hours)) }
   catch (error) {
     console.error(error)
     hud.field.innerHTML = '<p class="renderer-error parchment">Не вдалося відкрити карту. Перевірте, чи доступна текстура карти та чи підтримує браузер WebGL.</p>'
@@ -263,7 +265,7 @@ async function start(root: HTMLElement) {
     const elapsed = Math.min(ticker.elapsedMS / 1000, .25)
     if (hasGame && !hud.names.open) loop.advance(state, elapsed)
     if (hasGame && hud.showWildlifeEncounter()) autosave()
-    view.render(state, elapsed, hud.selected, hud.target, hud.eventOpen, loop.moving)
+    view.render(state, elapsed, hud.selected, hud.target, hud.eventOpen, loop.moving, hud.atmospherePreview)
     uiTime += elapsed
     if (uiTime >= .16) {
       uiTime = 0

@@ -81,7 +81,8 @@ export const mushroomIndex = (id: string) => Number(id.slice('mushroom-'.length)
 export const food = (state: GameState, site?: string) =>
   (site === 'table' ? tableFoods : edibleGoods).find(key => state.stock[key] > 0)
 export const fuel = (state: GameState) => (['wood', 'wetWood', 'brush'] as const).find(key => state.stock[key] > 0)
-export const torchFuel = (state: GameState) => (['brush', 'wood'] as const).find(key => state.stock[key] > 0)
+export const torchFuel = (state: GameState, reserved: Supplies) =>
+  (['brush', 'wood'] as const).find(key => state.stock[key] > (reserved[key] ?? 0))
 
 export function needsTorch(state: GameState, id: string, action: ActionKey) {
   const hour = state.hours % 24
@@ -168,7 +169,7 @@ export function siteActions(state: GameState, id: string): ActionKey[] {
 }
 
 export function blocked(state: GameState, id: string, key: ActionKey): string | undefined {
-  if (key === 'pickMushrooms' && !porciniSeasonAt(state.hours)) return 'Білі гриби ростуть із середини серпня до кінця осені.'
+  if (key === 'pickMushrooms' && !porciniSeasonAt(state.hours)) return 'Білі гриби ростуть із серпня до кінця жовтня.'
   const lock = Object.hasOwn(construction, key) ? constructionLock(state, key as BuildAction)
     : id === 'garden' && state.plots.garden.stage !== 'tilled' && state.plots.garden.stage !== 'sown' ? constructionLock(state, 'garden') : undefined
   if (lock) return lock
