@@ -15,6 +15,8 @@ export const bridge = atPercent(81.5, 79)
 export const bridgeRow = bridge.y
 export const entrance = atPercent(56, 10)
 export const guestPlace = atPercent(49.5, 53.9)
+export const elderPlace = atPercent(46.2, 58.3)
+export const merchantPlace = atPercent(55, 52.5)
 export const forest = atPercent(19, 21)
 export const meadow = atPercent(53, 32)
 export const plots: Plot[] = [
@@ -33,8 +35,8 @@ export const trees: Point[] = [
 ]
 export const initialTreeCount = 18
 export const bushes: Point[] = [
-  atPercent(36, 40), atPercent(26, 63), atPercent(64, 52),
-  atPercent(6.8, 64.4), atPercent(22.2, 25.2), atPercent(15.4, 38.5),
+  atPercent(11, 59), atPercent(19, 53), atPercent(79, 49),
+  atPercent(22, 77), atPercent(56, 26), atPercent(72, 37),
 ]
 export const boulders = [atPercent(7.1, 45.7), atPercent(52, 63)]
 // Shaded ground on the painted western and upper forest margins.

@@ -4,6 +4,9 @@ import { startingPerson, type Person } from '../entities/person'
 import type { LivestockAction } from '../systems/animals'
 import type { WildlifeEncounter } from '../systems/wildlife'
 import { emptyFurnishings, type Furnishings } from '../systems/interior'
+import { startingCommunity, type CommunityState } from '../systems/community'
+import { startingElder, type ElderState } from '../systems/elder'
+import { startingMarket, type MarketState } from '../systems/market'
 import { boulders, buildingIds, defaultYardSlots, entrance, initialTreeCount, mushrooms, plots, trees, bushes, type BuildingId, type PlotStage, type Point, type YardProp } from '../world/map'
 
 export type Speed = 0 | 1 | 2 | 4
@@ -11,7 +14,7 @@ export type VisitPhase = 'pending' | 'arriving' | 'waiting' | 'leaving' | 'done'
 export const speeds: Speed[] = [0, 1, 2, 4]
 
 export interface GameState {
-  version: 4
+  version: 5
   hours: number
   speed: Speed
   money: number
@@ -19,6 +22,9 @@ export interface GameState {
   stock: Inventory
   hero: Person
   family: Family
+  community: CommunityState
+  elder: ElderState
+  market: MarketState
   plots: Record<string, { stage: PlotStage; readyAt: number }>
   trees: ('tree' | 'stump' | 'cleared')[]
   bushes: number[]
@@ -32,7 +38,6 @@ export interface GameState {
   wildlifeEncounter?: WildlifeEncounter
   fireHours: number
   torchHours: number
-  woodDrying: number
   stoveLevel: 1 | 2 | 3 | 4
   stoveHours: number
   houseLevel: 1 | 2
@@ -44,7 +49,7 @@ export interface GameState {
 
 export function newGame(name?: string, preferred: FamilyNames = { spouse: '', daughter: [], son: [] }): GameState {
   return {
-    version: 4,
+    version: 5,
     hours: 8,
     speed: 1,
     money: 78,
@@ -52,6 +57,9 @@ export function newGame(name?: string, preferred: FamilyNames = { spouse: '', da
     stock: { ...startingGoods },
     hero: startingPerson(name),
     family: { preferred, children: [], celebrationUntil: 0 },
+    community: startingCommunity(),
+    elder: startingElder(),
+    market: startingMarket(),
     plots: Object.fromEntries(plots.map(plot => [plot.id, { stage: plot.use === 'garden' ? 'rocks' : 'empty', readyAt: 0 }])),
     trees: trees.map((_, index) => index < initialTreeCount ? 'tree' : 'cleared'),
     bushes: bushes.map(() => 0),
@@ -62,9 +70,8 @@ export function newGame(name?: string, preferred: FamilyNames = { spouse: '', da
     yardPropSlots: defaultYardSlots(),
     gateOverride: null,
     livestock: {},
-    fireHours: 3,
+    fireHours: 8,
     torchHours: 0,
-    woodDrying: 0,
     stoveLevel: 1,
     stoveHours: 0,
     houseLevel: 1,

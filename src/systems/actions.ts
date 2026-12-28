@@ -11,7 +11,7 @@ export const actions = {
   chop: { name: 'Зрубати дерево', hours: 1.5 },
   uproot: { name: 'Викорчувати пень', hours: 2 },
   clear: { name: 'Прибрати валуни', hours: 1.5 },
-  forage: { name: 'Зібрати афини й трави', hours: 1 },
+  forage: { name: 'Зібрати афини, трави й хмиз', hours: 1 },
   pickMushrooms: { name: 'Зібрати білі гриби', hours: .75 },
   plantApple: { name: 'Посадити яблуню', hours: 2, cost: { wood: 1 } },
   pickApples: { name: 'Зібрати яблука', hours: 1 },
@@ -31,11 +31,6 @@ export const actions = {
   gatherHay: { name: 'Накосити й скласти сіно', hours: 2 },
   feedHay: { name: 'Взяти сіно на корм', hours: .5, cost: { hay: hayCapacity / 2 } },
   drawWater: { name: 'Набрати води', hours: .5 },
-  sellBerries: { name: 'Виміняти 5 кр. за афини', hours: .5, cost: { berries: 3 } },
-  sellMushrooms: { name: 'Виміняти 8 кр. за гриби', hours: .5, cost: { mushrooms: 3 } },
-  sellPotatoes: { name: 'Виміняти 12 кр. за бульбу', hours: .5, cost: { potato: 4 } },
-  buyLogs: { name: 'Виміняти 4 колоди за 8 кр.', hours: .5 },
-  buyStone: { name: 'Виміняти 4 камені за 6 кр.', hours: .5 },
   millFlour: { name: 'Змолоти кукурудзу на борошно', hours: .75, cost: { corn: 2 } },
   collectHoney: { name: 'Вибрати мед', hours: .75 },
   collectEggs: { name: 'Зібрати яйця', hours: .5 },
@@ -50,7 +45,7 @@ export type ActionKey = keyof typeof actions
 export function actionPrice(key: ActionKey) {
   if (isLivestockAction(key)) return livestockOffers[key].price
   if (isFurnishingAction(key)) return furnishingPlans[key].price
-  return key === 'buyLogs' ? 8 : key === 'buyStone' ? 6 : 0
+  return 0
 }
 export const getCost = (key: ActionKey): Supplies => {
   const action = actions[key]
@@ -80,7 +75,7 @@ export const boulderIndex = (id: string) => Number(id.slice('boulder-'.length))
 export const mushroomIndex = (id: string) => Number(id.slice('mushroom-'.length))
 export const food = (state: GameState, site?: string) =>
   (site === 'table' ? tableFoods : edibleGoods).find(key => state.stock[key] > 0)
-export const fuel = (state: GameState) => (['wood', 'wetWood', 'brush'] as const).find(key => state.stock[key] > 0)
+export const fuel = (state: GameState) => (['wood', 'brush'] as const).find(key => state.stock[key] > 0)
 export const torchFuel = (state: GameState, reserved: Supplies) =>
   (['brush', 'wood'] as const).find(key => state.stock[key] > (reserved[key] ?? 0))
 
@@ -108,8 +103,8 @@ export function siteActions(state: GameState, id: string): ActionKey[] {
     }
   }
   if (id === 'tent') return hasShelter(state.plots.cabin.stage) ? [] : ['sleep', 'eat', 'heal']
-  if (id === 'bag') return ['eat', 'heal', 'sellBerries', 'sellMushrooms', 'sellPotatoes', 'buyLogs', 'buyStone']
-  if (id === 'fire') return ['fuel', 'warm', 'split']
+  if (id === 'bag') return ['eat', 'heal']
+  if (id === 'fire') return ['fuel', 'warm']
   if (id === 'orchard') return state.orchardReadyAt === null ? ['plantApple'] : ['pickApples']
   if (id.startsWith('mushroom-')) {
     return porciniSeasonAt(state.hours) && state.mushrooms[mushroomIndex(id)] !== undefined ? ['pickMushrooms'] : []
@@ -131,7 +126,6 @@ export function siteActions(state: GameState, id: string): ActionKey[] {
       if (building === 'well' || building === 'barrel') choices.push('drawWater')
       if (building === 'chopping') choices.push('split')
       if (building === 'bench') choices.push('restBench')
-      if (building === 'cart') choices.push('sellBerries', 'sellMushrooms', 'sellPotatoes', 'buyLogs', 'buyStone')
       if (building === 'mill') choices.push('millFlour')
       if (building === 'apiary') choices.push('collectHoney')
       if (building === 'coop' && state.livestock.buyHen !== undefined) choices.push('collectEggs')

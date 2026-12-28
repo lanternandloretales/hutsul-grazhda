@@ -8,6 +8,8 @@ import { calendar } from './calendar'
 import { livestockActions } from '../systems/animals'
 import { buildings, dwelling, hasInterior, hayCapacity, type DwellingPhase } from '../systems/construction'
 import { wildlifeEvents, type WildlifeEventId } from '../systems/wildlife'
+import { communityEvents } from '../systems/community'
+import { elderHomes, elderVisits } from '../systems/elder'
 
 export type SaveId = 'auto' | 1 | 2 | 3
 export const saveIds: SaveId[] = ['auto', 1, 2, 3]
@@ -47,12 +49,59 @@ const name = (value: unknown, optional = false) => {
 }
 const clearing: PlotStage[] = ['tree', 'stump', 'rocks', 'empty']
 const visits: VisitPhase[] = ['pending', 'arriving', 'waiting', 'leaving', 'done']
+const retiredActions = ['sellBerries', 'sellMushrooms', 'sellPotatoes', 'buyLogs', 'buyStone']
+function eventToken(value: unknown) {
+  if (typeof value !== 'string' || !/^[a-z0-9-]{1,40}$/.test(value)) throw invalid()
+  return value
+}
+
+function decodeStepFour(state: GameState, input: Record<string, unknown>) {
+  const elder = record(input.elder)
+  state.elder = {
+    introduced: flag(elder.introduced), rainAdvice: flag(elder.rainAdvice), coldAdvice: flag(elder.coldAdvice),
+    helped: flag(elder.helped), endorsed: flag(elder.endorsed), home: choice(elder.home, elderHomes),
+    visit: elder.visit === undefined ? undefined : choice(elder.visit, elderVisits),
+    decisionYear: number(elder.decisionYear, 0, 1e9, true), staysUntil: number(elder.staysUntil),
+    farewellAt: number(elder.farewellAt), taughtChildren: number(elder.taughtChildren, 0, 1000, true),
+    heirloom: flag(elder.heirloom),
+  }
+  const community = record(input.community)
+  state.community.mood = number(community.mood, 0, 100, true)
+  state.community.previewCount = number(community.previewCount, 0, 1e9, true)
+  state.community.pending = list(community.pending, 2000).map(value => {
+    const entry = record(value)
+    return { id: choice(entry.id, communityEvents), key: eventToken(entry.key),
+      expiresAt: entry.expiresAt === undefined ? undefined : number(entry.expiresAt) }
+  })
+  const decisions = record(community.decisions)
+  for (const id of Object.keys(decisions)) {
+    const event = choice(id, communityEvents)
+    const entry = record(decisions[id])
+    state.community.decisions[event] = {
+      key: eventToken(entry.key), choice: eventToken(entry.choice), at: number(entry.at, 0, state.hours),
+    }
+  }
+  const market = record(input.market)
+  state.market = {
+    merchantSeason: number(market.merchantSeason, 0, 1e9, true), merchantUntil: number(market.merchantUntil),
+    harvestSeason: number(market.harvestSeason, 0, 1e9, true), harvests: number(market.harvests, 0, 1e9, true),
+  }
+  if (market.trip !== undefined) {
+    const trip = record(market.trip)
+    const traveler = typeof trip.traveler === 'number' ? number(trip.traveler, 0, state.family.children.length - 1, true)
+      : choice(trip.traveler, ['hero', 'spouse'] as const)
+    if (traveler === 'spouse' && !state.family.spouse) throw invalid()
+    const arrivesAt = number(trip.arrivesAt)
+    state.market.trip = { traveler, arrivesAt, returnsAt: number(trip.returnsAt, arrivesAt, arrivesAt + 24) }
+  }
+}
 
 export function decode(json: string): GameState {
   let input: Record<string, unknown>
   try { input = record(JSON.parse(json)) } catch { throw invalid() }
   const legacy = input.version === 1
-  const current = input.version === 4
+  const stepFour = input.version === 5
+  const current = stepFour || input.version === 4
   const modern = current || input.version === 3
   if (!legacy && input.version !== 2 && !modern) throw invalid()
   const state = newGame()
@@ -63,13 +112,13 @@ export function decode(json: string): GameState {
   if (!Number.isInteger(state.money * 4)) throw invalid()
   state.fireHours = number(input.fireHours)
   state.torchHours = number(input.torchHours ?? 0, 0, 3)
-  state.woodDrying = number(input.woodDrying, 0, 8)
   const stock = record(input.stock)
   for (const good of Object.keys(goods) as Good[]) {
     if (!modern && ['mushrooms', 'apples', 'hay', 'water'].includes(good)) continue
     if (stock[good] === undefined && (newGoods as readonly Good[]).includes(good)) continue
     state.stock[good] = number(stock[good], 0, good === 'hay' ? hayCapacity : 1e9, true)
   }
+  if (!stepFour) state.stock.wood = Math.min(1e9, state.stock.wood + number(stock.wetWood ?? 0, 0, 1e9, true))
   const hero = record(input.hero)
   const stats = record(hero.needs)
   const heroPosition = point(hero.position)
@@ -101,12 +150,13 @@ export function decode(json: string): GameState {
     })
   }
   for (const need of Object.keys(needs) as Need[]) state.hero.needs[need] = number(stats[need], 0, 100)
-  state.hero.queue = list(hero.queue, 12).map((value): Order => {
+  state.hero.queue = list(hero.queue, 12).flatMap((value): Order[] => {
     const job = record(value)
+    if (!stepFour && typeof job.action === 'string' && retiredActions.includes(job.action)) return []
     const action = choice(job.action, Object.keys(actions) as ActionKey[])
     if (typeof job.automatic !== 'boolean') throw invalid()
-    return { action, target: choice(job.target, Object.keys(sites).filter(id => id !== 'guest')),
-      automatic: job.automatic, progress: number(job.progress, 0, actions[action].hours) }
+    return [{ action, target: choice(job.target, Object.keys(sites).filter(id => id !== 'guest')),
+      automatic: job.automatic, progress: number(job.progress, 0, actions[action].hours) }]
   })
   if (state.hero.queue.some((job, index) => job.automatic && index !== 0)) throw invalid()
   if (state.hero.queue[0]?.automatic) state.hero.queue.shift()
@@ -189,6 +239,18 @@ export function decode(json: string): GameState {
   const phase = choice(guest.phase, visits)
   const guestPosition = point(guest.position)
   state.guest = { phase, position: legacy ? { ...(phase === 'waiting' || phase === 'leaving' ? guestPlace : entrance) } : guestPosition }
+  if (stepFour) decodeStepFour(state, input)
+  else {
+    // Preserve an existing engagement or marriage while introducing the mentor to older saves.
+    state.elder.endorsed = !!(state.family.spouse || state.family.courtship)
+    state.hero.queue = state.hero.queue.filter(job => {
+      if (job.action !== 'split' || job.target !== 'fire') return true
+      if (!state.buildings.chopping) return false
+      job.target = 'chopping'
+      job.progress = 0
+      return true
+    })
+  }
   return state
 }
 

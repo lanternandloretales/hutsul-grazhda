@@ -2,18 +2,22 @@ import { calendar, holidayAt, seasons, type Season } from '../core/calendar'
 import { exportSave, saveIds, saveTitle, slotDescription, type SaveId } from '../core/saves'
 import type { GameState, Speed } from '../core/state'
 import { dayPartHours, dayParts, previewWeather, weatherAt, weatherNames, type AtmospherePreview } from '../core/weather'
-import { dialect, foodCount, fuelCount, goods, tableFoods, type Good } from '../entities/inventory'
+import { dialect, foodCount, goods, tableFoods, type Good } from '../entities/inventory'
 import { brides, isBride, suggestedName, type BrideId, type FamilyEvent } from '../entities/family'
 import { needs, type Need } from '../entities/person'
 import type { SpriteKey } from '../render/assetPaths'
 import { currency, itemArt } from '../render/itemArt'
 import type { SpriteLibrary } from '../render/sprites'
-import { heroAsset, spouseAsset, treeName } from '../render/variants'
+import { elderAsset, heroAsset, spouseAsset, treeName } from '../render/variants'
 import { actionPrice, actions, blocked, food, getCost, siteActions, treeIndex, type ActionKey } from '../systems/actions'
-import { gateOpen, livestockActions, livestockOffers } from '../systems/animals'
+import { gateOpen, isLivestockAction, livestockActions, livestockOffers, type LivestockAction } from '../systems/animals'
 import { buildings, buildingStage, constructionLock, dwelling, dwellingPhase, hasInterior, hasShelter, hayCapacity, stageHints } from '../systems/construction'
 import { interiorTargetAvailable, interiorTargets, roomLevel, stoveNames, type InteriorTarget } from '../systems/interior'
-import { marketGoods, marketPrice, type Deal, type MarketGood } from '../systems/market'
+import { animalBlock, animalPrice, away, barterCost, fairAnimals, fairTravelHours, marketGoods, marketPrice, offersAt, openMarket,
+  travelers, type Deal, type MarketGood, type MarketSource, type Traveler } from '../systems/market'
+import { communityEvents, eventCard, eventEffects, eventOptions, eventTitle, nextFeasts, queueEvent, seasonalFeasts,
+  type CommunityEvent, type SeasonalFeast } from '../systems/community'
+import { elderCard, elderPresent } from '../systems/elder'
 import { replies, visitorName, type Reply } from '../systems/visitor'
 import { wildlifeEvents } from '../systems/wildlife'
 import { buildingIds, plots, yardProps, type BuildingId, type YardProp } from '../world/map'
@@ -46,7 +50,7 @@ function buildingStatus(state: GameState, id: BuildingId) {
   const phase = buildings[id].phases[level - 1]
   if (!phase) return 'Місце під забудову'
   if (id === 'gate') return `${phase.label} · ${gateOpen(state) ? 'Відчинено' : 'Зачинено'}`
-  if (id === 'woodshed') return `Дрова й поліна · ${state.stock.wood + state.stock.wetWood}`
+  if (id === 'woodshed') return `Дрова · ${state.stock.wood}`
   if (id === 'haystack') return `Сіно · ${state.stock.hay} / ${hayCapacity}`
   return phase.label
 }
@@ -75,7 +79,7 @@ const escapeText = (text: string) => text.replaceAll('&', '&amp;').replaceAll('<
 const art = (key: SpriteKey, className = 'slot-art') => `<img class="${className}" data-art="${key}" alt="" decoding="async">`
 const frame = (vertical = false) => art(vertical ? 'card_frame_parchment_vertical' : 'card_frame_parchment', 'slot-frame')
 const portraitCard = (key?: SpriteKey) => `<span class="portrait-card">${frame(true)}${key ? art(key) : ''}</span>`
-const icon = (good: Good) => (itemArt as Partial<Record<Good, SpriteKey>>)[good]
+const icon = (good: Good) => itemArt[good]
 
 function wallet(state: GameState) {
   const quantities = [Math.floor(state.money / 60), Math.floor(state.money % 60), (state.money % 1) * 4]
@@ -98,7 +102,14 @@ export interface HudCallbacks {
   target: (id: string, fromMenu?: boolean) => void
   toggleGate: () => void
   table: () => void
-  trade: (good: MarketGood, deal: Deal) => void
+  trade: (source: MarketSource, good: MarketGood, deal: Deal) => void
+  barter: (source: MarketSource, give: MarketGood, take: MarketGood, amount: number) => void
+  buyAnimal: (action: LivestockAction) => void
+  travel: (traveler: Traveler) => void
+  waitForFair: () => void
+  elder: (choice: string) => void
+  community: (id: CommunityEvent, key: string, choice: string) => void
+  debug: (event: 'elder' | 'merchant' | SeasonalFeast) => void
   order: (id: string, action: ActionKey) => void
   cancel: (index: number) => void
   focus: (id: string) => void
@@ -127,7 +138,13 @@ export class Hud {
   readonly names: NameDialog
   private input: HTMLInputElement
   private menu?: Menu
-  private fairOpen = false
+  private marketView?: MarketSource
+  private calendarOpen = false
+  private showEmpty = false
+  private barterGive?: MarketGood
+  private barterTake?: MarketGood
+  private barterAmount = 1
+  private debugFeast: SeasonalFeast = 'christmas'
   private weddingNaming = false
   private panelMarkup = ''
   private lastSpeed?: Speed
@@ -151,7 +168,8 @@ export class Hud {
         <div class="holdings">
           ${help(art('item_florins', 'holding-icon') + '<span data-money></span>', '1 ринський дорівнює 60 крейцарам. Дрібний обмін у грі враховує чверті крейцара.', 'holding money')}
           ${help('<span aria-hidden="true">✦</span><span class="stat-label">Честь</span><strong data-honor></strong>', 'Честь у горах. Відповіді в розмові з гостем змінюють вашу репутацію.', 'holding')}
-          ${help('<span aria-hidden="true">◆</span><span class="stat-label">Дрова</span><strong data-fuel></strong>', 'Дрова. Наявні поліна й хмиз для вогнища.', 'holding')}
+          ${help(art('item_logs', 'holding-icon') + '<span class="stat-label">Колоди</span><strong data-logs></strong>', 'Колоди для будівництва й коління дров.', 'holding timber')}
+          ${help(art('item_firewood', 'holding-icon') + '<span class="stat-label">Дрова</span><strong data-fuel></strong>', 'Дрова для вогнища й печі. Хмиз обліковується окремо в коморі.', 'holding timber')}
           ${help('<span aria-hidden="true">✿</span><span class="stat-label">Їжа</span><strong data-food></strong>', 'Їжа. Наявні порції борошна, ягід та бульби.', 'holding')}
         </div>
       </header>
@@ -215,6 +233,10 @@ export class Hud {
       const control = event.target
       if (!(control instanceof HTMLSelectElement)) return
       const { value } = control
+      if (control.dataset.barter === 'give') this.barterGive = value as MarketGood
+      if (control.dataset.barter === 'take') this.barterTake = value as MarketGood
+      if (control.dataset.barter === 'amount') this.barterAmount = Number(value)
+      if ('debugFeast' in control.dataset && seasonalFeasts.includes(value as SeasonalFeast)) this.debugFeast = value as SeasonalFeast
       const preview = this.atmospherePreview
       if (control.dataset.preview === 'season') preview.season = seasons.find(season => season === value)
       if (control.dataset.preview === 'weather') preview.weather = previewWeather.find(weather => weather === value)
@@ -242,8 +264,10 @@ export class Hud {
   }
 
   get field() { return this.get<HTMLElement>('[data-field]') }
+  get dialogOpen() { return this.guest.open || this.names.open }
   get eventOpen() {
-    return this.fairOpen && this.menu === 'travel' || this.guest.open && this.guest.dataset.event === 'courtship'
+    return this.marketView === 'fair' && this.menu === 'travel' && openMarket(this.callbacks.state(), 'fair')
+      || this.guest.open && ['courtship', 'celebration'].includes(this.guest.dataset.event ?? '')
       || this.names.open && this.weddingNaming
   }
 
@@ -264,7 +288,8 @@ export class Hud {
     this.library.show(this.get('.holding.money .holding-icon'), state.money >= 60 ? 'item_florins'
       : state.money >= 1 ? 'item_kreuzers' : 'item_cut_coins')
     this.set('[data-honor]', String(state.honor))
-    this.set('[data-fuel]', String(fuelCount(state.stock)))
+    this.set('[data-logs]', String(state.stock.logs))
+    this.set('[data-fuel]', String(state.stock.wood))
     this.set('[data-food]', String(foodCount(state.stock)))
     this.set('[data-hero-name]', state.hero.name)
     this.library.show(this.get('[data-hero] .slot-art'), heroAsset(state, 'portrait', this.eventOpen, season))
@@ -291,7 +316,11 @@ export class Hud {
       row.title = `${needs[key]}: ${value}%`
       row.style.setProperty('--value', `${value}%`)
     }
-    const status = state.guest.phase === 'waiting' ? 'Петро чекає на подвір’ї'
+    const status = away(state, 'hero') ? 'Герой вирушив на ярмарок'
+      : state.elder.visit ? 'Дід чекає на подвір’ї'
+      : openMarket(state, 'merchant') ? 'Мандрівний купець на подвір’ї'
+      : state.community.pending.length ? `Події в календарі · ${state.community.pending.length}`
+      : state.guest.phase === 'waiting' ? 'Петро чекає на подвір’ї'
       : hasInterior(state.plots.cabin.stage) ? plotStatus(state, 'cabin')
         : this.selected ? 'Торкніться об’єкта на карті, щоб дати наказ' : `Виберіть героя (${state.hero.name}), щоб дати перший наказ`
     if (status !== this.lastStatus) {
@@ -317,8 +346,18 @@ export class Hud {
   closePanel() {
     this.closeTip()
     this.target = this.menu = undefined
-    this.fairOpen = false
+    this.marketView = undefined
+    this.calendarOpen = false
     this.refreshPanel()
+  }
+
+  resetSession() {
+    this.showEmpty = false
+    this.barterGive = this.barterTake = undefined
+    this.barterAmount = 1
+    this.dismissGuest()
+    this.names.close()
+    this.closePanel()
   }
 
   notify(message: string) {
@@ -347,6 +386,43 @@ export class Hud {
   }
 
   dismissGuest() { if (this.guest.open) this.guest.close() }
+
+  showElder(compromise = false) {
+    const state = this.callbacks.state()
+    if (!elderPresent(state) || this.dialogOpen) return
+    const card = elderCard(state, compromise)
+    const actions = card.choices.map(choice => button(
+      choice.label + (choice.disabled && choice.hint ? `<small>${choice.hint}</small>` : ''),
+      choice.id === 'compromise' ? 'data-elder-page="compromise"' : `data-elder-choice="${choice.id}"`, choice.disabled)).join('') +
+      (compromise ? button('Назад до розмови', 'data-elder-page="request"') : '')
+    this.showStory('elder', 'Дід-наставник', card.text, actions, elderAsset(this.callbacks.visualSeason(), 'portrait'))
+  }
+
+  showCommunity(id: CommunityEvent, key: string) {
+    const state = this.callbacks.state()
+    if (this.dialogOpen || !state.community.pending.some(entry => entry.id === id && entry.key === key)) return
+    const card = eventCard(state, id)
+    const actions = eventOptions(state, id).map(choice => button(
+      `${choice.label}<small>${eventEffects(choice)}</small>`, `data-answer-event="${id}" data-event-key="${key}" data-choice="${choice.id}"`,
+      choice.disabled)).join('')
+    const celebration = seasonalFeasts.some(feast => feast === id) || id === 'wedding' || id === 'christening'
+    this.showStory(celebration ? 'celebration' : 'story', card.title, card.text, actions, id === 'memorial'
+      ? elderAsset(this.callbacks.visualSeason(), 'portrait') : undefined)
+  }
+
+  private showStory(kind: string, title: string, description: string, actions: string, image?: SpriteKey) {
+    this.closeTip()
+    this.guest.dataset.event = kind
+    this.guest.innerHTML = `<article class="event-card">
+      ${art('card_frame_parchment_vertical', 'event-frame')}
+      <div class="event-body">
+        <div class="panel-heading"><h2 id="visitor-title">${title}</h2>${button('×', 'data-close-guest class="close" aria-label="Закрити картку"')}</div>
+        ${image ? art(image, 'event-portrait') : ''}
+        <p>${description}</p><div class="panel-actions">${actions}</div>
+      </div></article>`
+    this.library.paint(this.guest)
+    this.guest.showModal()
+  }
 
   showWildlifeEncounter() {
     const encounter = this.callbacks.state().wildlifeEncounter
@@ -391,19 +467,28 @@ export class Hud {
 
   private courtship(id: BrideId) {
     const state = this.callbacks.state()
-    if (state.family.spouse || this.guest.open) return
-    state.family.courtship = id
-    this.callbacks.familyChanged()
+    if (state.family.spouse || this.dialogOpen || !openMarket(state, 'fair') || !away(state, 'hero')) return
     const bride = brides[id]
     this.guest.dataset.event = 'courtship'
     this.guest.innerHTML = `
       <div class="panel-heading"><h2 id="visitor-title">Сватання · ${bride.name}</h2>${button('×', 'data-close-guest class="close" aria-label="Закрити сватання"')}</div>
       <div class="dialog-character">${portraitCard(`bride_${id}_festive_portrait`)}<div>
         <p>Рада знайомству, ${escapeText(state.hero.name)}.</p><p class="subtitle">${bride.bonus}</p></div></div>
-      ${hasInterior(state.plots.cabin.stage) ? button('Зіграємо весілля', 'data-family-event="spouse"')
-        : '<p>Після зведення колиби можна відзначити весілля.</p>'}`
+      <p>${hasInterior(state.plots.cabin.stage) ? 'Весілля можна відзначити вдома після повернення.'
+        : 'Весілля можна відзначити після зведення колиби.'}</p>
+      ${state.family.courtship === id ? '<p>Ви вже домовилися про сватання.</p>'
+        : button('Домовитися про сватання', `data-betroth="${id}"`)}`
     this.library.paint(this.guest)
     this.guest.showModal()
+  }
+
+  private betroth(id: BrideId) {
+    const state = this.callbacks.state()
+    if (state.family.spouse || !openMarket(state, 'fair') || !away(state, 'hero')) return
+    state.family.courtship = id
+    this.dismissGuest()
+    this.callbacks.familyChanged()
+    this.notify('Про сватання домовлено.')
   }
 
   startGame(mandatory = false) {
@@ -437,6 +522,7 @@ export class Hud {
     const state = this.callbacks.state()
     const { family } = state
     const marriage = event === 'spouse'
+    if (away(state, 'hero') || away(state, 'spouse')) return
     if (marriage ? family.spouse || !hasInterior(state.plots.cabin.stage)
       : !family.spouse || !state.furnishings.cradle || family.children.length >= 1000) return
     const bride = marriage ? family.courtship : undefined
@@ -458,17 +544,32 @@ export class Hud {
         state.tableSet = state.furnishings.table > 0
         state.furnishings.pokut = 1
         state.furnishings.rug = 1
+        queueEvent(state, 'wedding', 'wedding')
+      } else if (event !== 'spouse') {
+        family.children.push({ name, kind: event, bornAt: state.hours })
+        queueEvent(state, 'christening', `child-${family.children.length}`)
       }
-      else if (event !== 'spouse') family.children.push({ name, kind: event, bornAt: state.hours })
       this.callbacks.familyChanged()
     }, scene, marriage ? 'Відзначити весілля' : 'Зберегти ім’я')
     this.library.paint(this.root)
   }
 
   private showFair() {
+    this.showMarket('fair')
+  }
+
+  showMarket(source: MarketSource) {
+    if (source === 'merchant' && !openMarket(this.callbacks.state(), source)) return
     this.closePanel()
     this.menu = 'travel'
-    this.fairOpen = true
+    this.marketView = source
+    this.refreshPanel(true)
+  }
+
+  private showCalendar() {
+    this.closePanel()
+    this.menu = 'travel'
+    this.calendarOpen = true
     this.refreshPanel(true)
   }
 
@@ -531,26 +632,28 @@ export class Hud {
     else if (building) {
       const residents = livestockActions.filter(action => livestockOffers[action].site === building && state.livestock[action] !== undefined)
       summary = [buildingStatus(state, building), ...residents.map(action => livestockOffers[action].resident)].join(' · ')
-    } else if (id === 'fire') summary = state.fireHours > 0 ? `Горить · ще ≈ ${Math.ceil(state.fireHours)} год.` : 'Вогнище згасло.'
+    } else if (id === 'fire') summary = (state.fireHours > 0 ? `Горить · ще ≈ ${Math.ceil(state.fireHours)} год.` : 'Вогнище згасло.') +
+      ` Дрова: ${state.stock.wood} · Хмиз: ${state.stock.brush}`
     else if (id === 'stove') summary = `${stoveNames[state.stoveLevel - 1]} · ${state.stoveHours > 0 ? `горить ще ≈ ${Math.ceil(state.stoveHours)} год.` : 'холодна'}`
     else if (id === 'orchard') summary = state.orchardReadyAt === null ? 'Місце для саджанця'
       : calendar(state.hours).season === 'Зима' ? 'Зимовий спокій' : state.orchardReadyAt <= state.hours ? 'Яблука достигли' : 'Яблуня росте'
-    else if (id.startsWith('bush-')) summary = `Пожива · ${help('афини', 'Карпатська назва чорниць.')} і цілющі трави`
+    else if (id.startsWith('bush-')) summary = `Пожива · ${help('афини', 'Карпатська назва чорниць.')}, цілющі трави й хмиз`
     const jobs = siteActions(state, id).map(key => {
       const action = actions[key]
-      const reason = blocked(state, id, key)
+      const reason = away(state, 'hero') ? 'Герой у дорозі на ярмарок.' : blocked(state, id, key)
       const cost = getCost(key)
       const price = actionPrice(key)
       const expenses = (Object.keys(cost) as Good[]).map(good => `${goods[good]} × ${cost[good]}`)
-      if (price && key !== 'buyLogs' && key !== 'buyStone') expenses.push(`${price} кр.`)
+      if (price) expenses.push(`${price} кр.`)
       const ingredients = expenses.join(' · ')
-      const tradeBonus = state.family.spouseType === 'steppe' && ['sellBerries', 'sellMushrooms', 'sellPotatoes'].includes(key)
-        ? ' · +1 кр. за продаж' : ''
-      return button(`${action.name}<small>${reason ?? `${fmt.format(action.hours)} год${ingredients ? ` · ${ingredients}` : ''}${tradeBonus}`}</small>`,
+      const output = key === 'split' ? ' · +3 Дрова' : key === 'chop' ? ' · +3 Колоди, +2 Дрова'
+        : key === 'uproot' ? ' · +2 Дрова' : key === 'fuel' ? ` · +${state.stock.wood ? 8 : 3} год тепла` : ''
+      return button(`${action.name}<small>${reason ?? `${fmt.format(action.hours)} год${ingredients ? ` · ${ingredients}` : ''}${output}`}</small>`,
         `class="work-action" data-action="${key}"`, !!reason)
     }).join('')
     const gateControl = id === 'gate' && state.buildings.gate
       ? button(gateOpen(state) ? 'Зачинити ворота' : 'Відчинити ворота', 'data-toggle-gate') : ''
+    const storeControl = id === 'komora' && state.buildings.komora ? button('Переглянути запаси', 'data-menu="store"') : ''
     if (id === 'chest') return this.heading(title) + inventory(state, ['wool', 'yarn', 'linen', 'lizhnyk', 'leather'])
     const tableControl = id === 'table'
       ? button(state.tableSet ? 'Прибрати зі столу' : 'Накрити стіл', 'data-table',
@@ -559,7 +662,7 @@ export class Hud {
       ? inventory(state, tableFoods.filter(food => state.stock[food] > 0)) : ''
     const loomControl = id === 'furnish' || id === 'loom' ? this.loomControl(state) : ''
     const furnishingHint = id === 'furnish' && roomLevel(state) === 1 ? '<p>Кросна можна змайструвати після розбудови хати.</p>' : ''
-    const choices = gateControl + tableControl + loomControl + jobs
+    const choices = gateControl + storeControl + tableControl + loomControl + jobs
     return this.heading(title) + (summary ? `<p class="subtitle">${summary}</p>` : '') +
       stock + `<div class="panel-actions">${choices || '<p>Усі роботи тут виконано.</p>'}</div>` + furnishingHint
   }
@@ -581,6 +684,12 @@ export class Hud {
         ${select('season', 'Сезон', seasons.map(season => [season, season]))}
         ${select('weather', 'Погода', previewWeather.map(weather => [weather, weatherNames[weather]]))}
         ${select('time', 'Час доби', Object.entries(dayParts))}
+      </fieldset><fieldset class="atmosphere-settings dev-events"><legend>Тест подій</legend>
+        ${button('Візит Діда', 'data-debug="elder"')}${button('Візит Купця', 'data-debug="merchant"')}
+        <label for="debug-feast">Свято</label><select id="debug-feast" data-debug-feast>
+          ${seasonalFeasts.map(id => `<option value="${id}"${this.debugFeast === id ? ' selected' : ''}>${eventTitle(state, id)}</option>`).join('')}
+        </select>
+        ${button('Запустити свято', 'data-debug="feast"')}
       </fieldset>`
     }
     const heading = this.heading(menus[menu][1])
@@ -603,8 +712,12 @@ export class Hud {
           ${allowed.map(id => button(`${buildingTitle(state, id)}<small>${buildingStatus(state, id)}</small>`, `data-site="${id}"`)).join('')}
           ${hints.slice(0, 2).map(([name, hint]) => button(`${name}<small>${hint}</small>`, 'data-build-hint', true)).join('')}</div>`
       }
-      case 'store':
-        return heading + button('До торби й обміну', 'data-site="bag"') + wallet(state) + inventory(state, Object.keys(goods) as Good[])
+      case 'store': {
+        const visible = (Object.keys(goods) as Good[]).filter(good => this.showEmpty || state.stock[good] > 0)
+        return heading + `<div class="store-controls">${button('До торби', 'data-site="bag"')}
+          ${button('Показати порожні', `data-empty-slots aria-pressed="${this.showEmpty}"`)}</div>`
+          + wallet(state) + (visible.length ? inventory(state, visible) : '<p>Комора порожня.</p>')
+      }
       case 'craft': {
         const stations: [string, string, Good][] = [
           ['fire', 'Вогнище', 'wood'], ['chopping', 'Колода для рубання', 'logs'], ['mill', 'Ручні жорна', 'flour'],
@@ -619,12 +732,15 @@ export class Hud {
           button(`${frame()}${art(icon(good)!)}<span class="slot-label">${title}</span>`, `class="square-slot" data-site="${id}"`)).join('')}</div>`
       }
       case 'travel':
-        if (this.fairOpen) return this.fairMarkup(state)
+        if (this.calendarOpen) return this.calendarMarkup(state)
+        if (this.marketView) return this.marketMarkup(state, this.marketView)
         return heading + `<div class="panel-actions">${button('Подвір’я біля потічка', 'data-focus="home"')}
           ${button('Дальній ліс', 'data-focus="forest"')}${button('Верхня полонина', 'data-focus="meadow"')}
           ${button('Садова яблуня', 'data-site="orchard"')}
           ${button('Ярмарок і вечорниці', 'data-fair')}
-          ${help('Полонина', 'Високогірна лука в Карпатах.')}
+          ${button(`Календар подій${state.community.pending.length ? ` · ${state.community.pending.length}` : ''}`, 'data-calendar')}
+          ${openMarket(state, 'merchant') ? button('Мандрівний купець', 'data-merchant') : ''}
+          ${elderPresent(state) ? button('Поговорити з Дідом', 'data-talk-elder') : ''}
           ${state.guest.phase === 'waiting' ? button('Поговорити з Петром', 'data-talk') : ''}</div>`
       case 'home':
         return heading + `<div class="panel-actions">${hasShelter(state.plots.cabin.stage)
@@ -639,7 +755,9 @@ export class Hud {
           `<div class="family-card">${portraitCard(key)}<div><strong>${escapeText(name)}</strong><small>${role}</small></div>
             ${button('✎', `data-edit-name="${id}" aria-label="Змінити ім’я (${role})"`)}</div>`
         const roomForChild = children.length < 1000
-        return heading + `<div class="family-cards">
+        return heading + `<p class="subtitle">Настрій родини · ${state.community.mood}/100
+          ${state.elder.taughtChildren ? ` · Дід передав традиції дітям (${state.elder.taughtChildren})` : ''}
+          ${state.elder.heirloom ? ' · Дідова бартка на вішаку' : ''}</p><div class="family-cards">
           ${card(state.hero.name, 'Герой', 'hero', heroAsset(state, 'portrait', false, this.callbacks.visualSeason()))}
           ${spouse ? card(spouse, `Дружина · ${brides[spouseType ?? 'carpathian'].name}`, 'spouse', spouseAsset(state, 'portrait', false, this.callbacks.visualSeason())) : ''}
           ${children.map((child, index) => card(child.name, child.kind === 'daughter' ? 'Донька' : 'Син', index)).join('')}
@@ -648,7 +766,7 @@ export class Hud {
               ? button('Народження доньки', 'data-family-event="daughter"') + button('Народження сина', 'data-family-event="son"')
               : button('Підготувати колиску до народження дитини', 'data-site="furnish"') : ''
             : (courtship && hasInterior(state.plots.cabin.stage) ? button(`Весілля · ${brides[courtship].name}`, 'data-family-event="spouse"') : '')
-              + button('Знайомства на ярмарку', 'data-fair')}</div>`
+              + button('Знайомства на ярмарку', 'data-fair')}${button('Родинні обряди й календар', 'data-calendar')}</div>`
       }
       case 'saves':
         return heading + `<div class="save-slots">${saveIds.map(id => {
@@ -660,11 +778,42 @@ export class Hud {
     }
   }
 
-  private fairMarkup(state: GameState) {
-    const candidates = state.family.spouse ? '' : `<div class="bride-cards">${(Object.keys(brides) as BrideId[]).map(id =>
+  private calendarMarkup(state: GameState) {
+    const upcoming = nextFeasts(state.hours).map(([id, date]) =>
+      `<li><time>${calendar(date).date}</time><span>${eventTitle(state, id)}</span></li>`).join('')
+    const ready = state.community.pending.map(({ id, key }) =>
+      button(eventTitle(state, id), `data-open-event="${id}" data-event-key="${key}"`)).join('')
+    const past = communityEvents.flatMap(id => {
+      const saved = state.community.decisions[id]
+      if (!saved) return []
+      const choice = eventOptions(state, id).find(option => option.id === saved.choice)
+      return [`<li><strong>${eventTitle(state, id)}</strong><span>${choice?.label ?? ''}</span></li>`]
+    }).join('')
+    return this.heading('Календар подій') + button('До подорожей', 'data-back-travel') +
+      `<div class="panel-actions">${ready || '<p>Подій для вибору зараз немає.</p>'}</div>
+        <h3>Наступні свята</h3><ul class="calendar-list">${upcoming}</ul>
+        ${past ? `<details><summary>Рішення родини</summary><ul class="calendar-list">${past}</ul></details>` : ''}`
+  }
+
+  private marketMarkup(state: GameState, source: MarketSource) {
+    const fair = source === 'fair'
+    const title = this.heading(fair ? 'Ярмарок і вечорниці' : 'Мандрівний купець') + button('До подорожей', 'data-back-travel')
+    const trip = state.market.trip
+    if (!openMarket(state, source)) {
+      if (!fair) return title + '<p>Купець пішов далі. Він повернеться наступного сезону.</p>'
+      if (!state.elder.endorsed) return title + '<p>Від другого року Дід може поручитися за вас перед ґаздами й відкрити ярмарок.</p>' +
+        (state.elder.visit ? button('Поговорити з Дідом', 'data-talk-elder') : '')
+      if (trip) return title + `<p>До ярмарку ще ≈ ${Math.ceil(trip.arrivesAt - state.hours)} год.</p>` +
+        button('Дочекатися ярмарку', 'data-wait-fair')
+      return title + `<p>Туди й назад · ${fairTravelHours(state) / 24 === 1 ? '1 день' : '2 дні'}</p>
+        <div class="panel-actions">${travelers(state).map(({ id, name }) =>
+          button(`Вирушає ${escapeText(name)}`, `data-traveler="${id}"`)).join('')}</div>`
+    }
+    const candidates = !fair || state.family.spouse || !away(state, 'hero') ? '' : `<div class="bride-cards">${(Object.keys(brides) as BrideId[]).map(id =>
       button(`${portraitCard(`bride_${id}_festive_portrait`)}<strong>${brides[id].name}</strong><small>${brides[id].bonus}</small>`,
         `class="bride-card" data-bride="${id}"`)).join('')}</div>`
-    const stalls = marketGoods.map(good => {
+    const offers = offersAt(state, source)
+    const stalls = offers.map(good => {
       const asset = icon(good)
       const deals = (['buy', 'sell'] as const).map(deal => {
         const price = marketPrice(state, good, deal)
@@ -676,7 +825,37 @@ export class Hud {
       return `<div class="stall"><div class="square-slot">${frame()}${asset ? art(asset) : ''}
         <span class="slot-count">${state.stock[good]}</span><span class="slot-label">${goods[good]}</span></div>${deals}</div>`
     }).join('')
-    return this.heading('Ярмарок і вечорниці') + candidates + wallet(state) + `<div class="market-grid">${stalls}</div>`
+    const livestock = fair ? `<h3>Худоба</h3><div class="panel-actions">${fairAnimals.map(action => {
+      const reason = animalBlock(state, action)
+      return button(`${livestockOffers[action].name}<small>${fmt.format(animalPrice(state, action))} кр.${reason ? ` · ${reason}` : ''}</small>`,
+        `data-buy-animal="${action}"`, !!reason)
+    }).join('')}</div>` : ''
+    const homeward = fair && trip ? `<p>До повернення ≈ ${Math.ceil(trip.returnsAt - state.hours)} год.</p>
+      ${button('Дочекатися повернення', 'data-wait-fair')}` : ''
+    return title + homeward + candidates + wallet(state) + this.barterMarkup(state, offers) +
+      `<div class="market-grid">${stalls}</div>` + livestock
+  }
+
+  private barterMarkup(state: GameState, offers: MarketGood[]) {
+    const wanted = offers.filter(good => marketPrice(state, good, 'buy') !== undefined)
+    const available = offers.filter(good => marketPrice(state, good, 'sell') !== undefined && state.stock[good] > 0)
+    const give = available.find(good => good === this.barterGive) ?? available[0]
+    const take = wanted.find(good => good === this.barterTake && good !== give) ?? wanted.find(good => good !== give)
+    const amount = this.barterAmount
+    const cost = give && take ? barterCost(state, give, take, amount) : undefined
+    const option = (good: MarketGood, selected?: MarketGood) =>
+      `<option value="${good}"${good === selected ? ' selected' : ''}>${goods[good]}</option>`
+    return `<fieldset class="atmosphere-settings barter"><legend>Бартер</legend>
+      <label for="barter-give">Віддати</label><select id="barter-give" data-barter="give"${give ? '' : ' disabled'}>
+        ${available.map(good => option(good, give)).join('') || '<option>Немає товарів</option>'}</select>
+      <label for="barter-take">Отримати</label><select id="barter-take" data-barter="take">
+        ${wanted.filter(good => good !== give).map(good => option(good, take)).join('')}</select>
+      <label for="barter-amount">Кількість</label><select id="barter-amount" data-barter="amount">
+        ${Array.from({ length: 20 }, (_, index) => index + 1).map(value =>
+          `<option value="${value}"${value === amount ? ' selected' : ''}>${value}</option>`).join('')}</select>
+      ${button(cost ? `Виміняти · потрібно ${cost}` : 'Виміняти', `data-barter-submit data-give="${give ?? ''}" data-take="${take ?? ''}"`,
+        !give || cost === undefined || state.stock[give] < cost)}
+    </fieldset>`
   }
 
   private heading(title: string) {
@@ -712,9 +891,38 @@ export class Hud {
     else if ('hero' in d) this.select()
     else if ('spouse' in d) this.showSpouse()
     else if ('fair' in d) this.showFair()
+    else if ('merchant' in d) this.showMarket('merchant')
+    else if ('calendar' in d) this.showCalendar()
+    else if ('backTravel' in d) {
+      this.closePanel()
+      this.menu = 'travel'
+      this.refreshPanel()
+    }
+    else if ('emptySlots' in d) { this.showEmpty = !this.showEmpty; this.refreshPanel() }
+    else if ('talkElder' in d) this.showElder()
+    else if (d.elderPage) {
+      this.dismissGuest()
+      this.showElder(d.elderPage === 'compromise')
+    }
+    else if (d.elderChoice) this.callbacks.elder(d.elderChoice)
+    else if (d.openEvent && d.eventKey && communityEvents.includes(d.openEvent as CommunityEvent)) {
+      this.showCommunity(d.openEvent as CommunityEvent, d.eventKey)
+    }
+    else if (d.answerEvent && d.eventKey && d.choice && communityEvents.includes(d.answerEvent as CommunityEvent)) {
+      this.callbacks.community(d.answerEvent as CommunityEvent, d.eventKey, d.choice)
+    }
+    else if (d.debug === 'elder' || d.debug === 'merchant') this.callbacks.debug(d.debug)
+    else if (d.debug === 'feast') this.callbacks.debug(this.debugFeast)
+    else if (d.traveler !== undefined) this.callbacks.travel(d.traveler === 'hero' || d.traveler === 'spouse' ? d.traveler : Number(d.traveler))
+    else if ('waitFair' in d) this.callbacks.waitForFair()
+    else if (d.buyAnimal && isLivestockAction(d.buyAnimal)) this.callbacks.buyAnimal(d.buyAnimal)
     else if (d.bride && isBride(d.bride)) this.courtship(d.bride)
-    else if ((d.deal === 'buy' || d.deal === 'sell') && marketGoods.includes(d.good as MarketGood)) {
-      this.callbacks.trade(d.good as MarketGood, d.deal)
+    else if (d.betroth && isBride(d.betroth)) this.betroth(d.betroth)
+    else if (this.marketView && (d.deal === 'buy' || d.deal === 'sell') && marketGoods.includes(d.good as MarketGood)) {
+      this.callbacks.trade(this.marketView, d.good as MarketGood, d.deal)
+    }
+    else if (this.marketView && 'barterSubmit' in d && marketGoods.includes(d.give as MarketGood) && marketGoods.includes(d.take as MarketGood)) {
+      this.callbacks.barter(this.marketView, d.give as MarketGood, d.take as MarketGood, this.barterAmount)
     }
     else if (d.editName !== undefined) this.editName(d.editName === 'hero' || d.editName === 'spouse' ? d.editName : Number(d.editName))
     else if (d.familyEvent === 'spouse' || d.familyEvent === 'daughter' || d.familyEvent === 'son') this.familyEvent(d.familyEvent)

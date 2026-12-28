@@ -9,7 +9,9 @@ import { actions, sitePosition } from './systems/actions'
 import { gateOpen } from './systems/animals'
 import { hasInterior } from './systems/construction'
 import { interiorTargetAvailable, isInteriorTarget, roomLevel } from './systems/interior'
-import { trade } from './systems/market'
+import { away, barter, buyAnimal, departForFair, inviteMerchant, openMarket, trade } from './systems/market'
+import { answerElder, debugElderVisit } from './systems/elder'
+import { answerEvent, previewFeast } from './systems/community'
 import { answerGuest } from './systems/visitor'
 import { Hud } from './ui/hud'
 import { defaultYardSlots, forest, home, isYardProp, meadow, type Point, type YardProp } from './world/map'
@@ -69,7 +71,7 @@ async function start(root: HTMLElement) {
     hud.yardSwap(true)
   }
   function interior(next: boolean) {
-    if (next && !hasInterior(state.plots.cabin.stage)) return
+    if (next && (!hasInterior(state.plots.cabin.stage) || away(state, 'hero'))) return
     if (swapping) swapMode(false)
     if (next) loop.stopMoving()
     indoors = next
@@ -83,9 +85,7 @@ async function start(root: HTMLElement) {
     loop.reset()
     interior(false)
     scene?.reset(state.hero.position)
-    hud.dismissGuest()
-    hud.names.close()
-    hud.closePanel()
+    hud.resetSession()
     hud.updated(state)
     autosave()
   }
@@ -112,6 +112,14 @@ async function start(root: HTMLElement) {
     }
     if (id === 'guest') {
       hud.showGuest()
+      return
+    }
+    if (id === 'elder') {
+      hud.showElder()
+      return
+    }
+    if (id === 'merchant') {
+      hud.showMarket('merchant')
       return
     }
     if (id === 'spouse') {
@@ -152,9 +160,15 @@ async function start(root: HTMLElement) {
   }
 
   function moveHero(point: Point, painted: boolean) {
-    if (hasGame && !indoors && !swapping && !hud.names.open && !hud.eventOpen && !state.wildlifeEncounter) {
+    if (hasGame && !indoors && !swapping && !hud.dialogOpen && !away(state, 'hero') && !state.wildlifeEncounter) {
       return loop.move(state, point, painted)
     }
+  }
+
+  function changed(message?: string) {
+    if (message) hud.notify(message)
+    hud.updated(state)
+    autosave()
   }
 
   const hud = new Hud(root, {
@@ -186,11 +200,49 @@ async function start(root: HTMLElement) {
       hud.notify('Початкові місця відновлено.')
       autosave()
     },
-    trade(good, deal) {
-      const message = trade(state, good, deal)
-      if (message) hud.notify(message)
-      hud.updated(state)
-      autosave()
+    trade(source, good, deal) { changed(trade(state, source, good, deal)) },
+    barter(source, give, take, amount) { changed(barter(state, source, give, take, amount)) },
+    buyAnimal(action) { changed(buyAnimal(state, action)) },
+    travel(traveler) {
+      const originalTrip = state.market.trip
+      const message = departForFair(state, traveler)
+      if (state.market.trip !== originalTrip && traveler === 'hero') {
+        loop.stopMoving()
+        if (indoors) {
+          interior(false)
+          hud.showMarket('fair')
+        }
+      }
+      changed(message)
+    },
+    waitForFair() {
+      const trip = state.market.trip
+      if (!trip) return
+      loop.waitUntil(state, openMarket(state, 'fair') ? trip.returnsAt : trip.arrivesAt)
+      changed()
+    },
+    elder(choice) {
+      const wasEndorsed = state.elder.endorsed
+      if (!answerElder(state, choice)) return
+      hud.dismissGuest()
+      changed(!wasEndorsed && state.elder.endorsed ? 'Відкрито ярмарок і толоку. Завітайте в «Сусіди / Подорожі».' : undefined)
+    },
+    community(id, key, choice) {
+      if (!answerEvent(state, id, key, choice)) return
+      hud.dismissGuest()
+      changed('Рішення збережено в календарі.')
+    },
+    debug(event) {
+      if (event === 'elder') {
+        if (debugElderVisit(state)) hud.showElder()
+        else hud.notify('Арка Діда завершена.')
+      } else if (event === 'merchant') {
+        inviteMerchant(state)
+        hud.showMarket('merchant')
+      } else {
+        hud.showCommunity(event, previewFeast(state, event))
+      }
+      changed()
     },
     order(id, action) {
       const reason = order(state, id, action)
@@ -263,7 +315,7 @@ async function start(root: HTMLElement) {
   let uiTime = 0
   view.app.ticker.add(ticker => {
     const elapsed = Math.min(ticker.elapsedMS / 1000, .25)
-    if (hasGame && !hud.names.open) loop.advance(state, elapsed)
+    if (hasGame && !hud.dialogOpen) loop.advance(state, elapsed)
     if (hasGame && hud.showWildlifeEncounter()) autosave()
     view.render(state, elapsed, hud.selected, hud.target, hud.eventOpen, loop.moving, hud.atmospherePreview)
     uiTime += elapsed

@@ -2,9 +2,24 @@ export const secondsPerDay = 300
 const epoch = Date.UTC(1841, 3, 1)
 const dayMs = 86_400_000
 const monthDay = (hours: number) => new Date(epoch + Math.floor(hours / 24) * dayMs)
+export const calendarYear = (hours: number) => monthDay(hours).getUTCFullYear()
+export function settlementYear(hours: number) {
+  const date = monthDay(hours)
+  return date.getUTCFullYear() - 1840 - Number(date.getUTCMonth() < 3)
+}
+
+export function dateHours(year: number, month: number, day: number) {
+  return (Date.UTC(year, month - 1, day) - epoch) / dayMs * 24
+}
 
 export const seasons = ['Весна', 'Літо', 'Осінь', 'Зима'] as const
 export type Season = typeof seasons[number]
+export function seasonKey(hours: number) {
+  const date = monthDay(hours)
+  const month = date.getUTCMonth()
+  const year = date.getUTCFullYear() - Number(month < 2)
+  return year * 4 + (month < 2 || month === 11 ? 3 : Math.floor((month - 2) / 3))
+}
 
 export function seasonAt(hours: number): Season {
   const month = monthDay(hours).getUTCMonth()

@@ -6,15 +6,20 @@ import { finish, stoke } from '../systems/homestead'
 import { distance, entrance, fire, guestPlace, heroStart, mapSize, route, trees, type Point } from '../world/map'
 import { walkPath } from '../world/navigation'
 import type { Order } from '../entities/person'
+import { goods, type Good } from '../entities/inventory'
 import { isNight } from '../systems/animals'
 import { construction, hasInterior } from '../systems/construction'
 import { wildlifeEncounterAtHour } from '../systems/wildlife'
+import { updateCommunity } from '../systems/community'
+import { updateElder } from '../systems/elder'
+import { away, updateMarket } from '../systems/market'
 
 const step = 1 / 60
 const clamp = (value: number) => Math.min(100, Math.max(0, value))
 type Notice = (message: string) => void
 
 export function order(state: GameState, target: string, action: ActionKey): string | undefined {
+  if (away(state, 'hero')) return 'Герой у дорозі на ярмарок.'
   const reason = blocked(state, target, action)
   if (reason) return reason
   const queue = state.hero.queue
@@ -102,6 +107,11 @@ export function createLoop(notify: Notice) {
         tick(state, heroPath, guestPath, manualPath, notify)
       }
     },
+    waitUntil(state: GameState, hours: number) {
+      while (state.hours + 1e-8 < hours && !state.wildlifeEncounter) {
+        tick(state, heroPath, guestPath, manualPath, notify)
+      }
+    },
   }
 }
 
@@ -119,26 +129,26 @@ function tick(state: GameState, heroPath: WorkMovement, guestPath: Movement, man
     const encounter = wildlifeEncounterAtHour(state, currentHour)
     if (encounter) state.wildlifeEncounter = encounter
     if (currentHour === 0 && seasonAt(previousTime) !== seasonAt(state.hours)) regrowForest(state)
+    updateElder(state, notify)
+    if (currentHour === 8) updateCommunity(state, notify)
   }
+  if (currentHour !== previousHour || state.market.trip) updateMarket(state, notify)
   const weather = weatherAt(state.hours)
   const precipitation = weather === 'rain' || weather === 'snow'
+  const fireWasLit = state.fireHours > 0
   state.fireHours = Math.max(0, state.fireHours - step)
+  if (state.fireHours < 1e-8) state.fireHours = 0
+  if (fireWasLit && state.fireHours === 0) notify('Вогнище згасло. Підкиньте дров або хмизу, щоб розпалити його.')
   state.stoveHours = Math.max(0, state.stoveHours - step)
   state.torchHours = Math.max(0, state.torchHours - step)
-  if (!state.stock.wetWood) state.woodDrying = 0
-  if (state.stock.wetWood && !precipitation) {
-    state.woodDrying += step
-    if (state.woodDrying >= 8) {
-      state.woodDrying -= 8
-      transferOneLog(state)
-    }
-  }
-
+  const heroAway = away(state, 'hero')
   const walking = manualPath.length > 0
   const job = hero.queue[0]
   let sleeping = false
   let resting = false
-  if (walking) {
+  if (heroAway) {
+    heroPath.destination = undefined
+  } else if (walking) {
     followPath(hero.position, manualPath, step * 17)
   } else if (job) {
     const reason = blocked(state, job.target, job.action)
@@ -148,25 +158,31 @@ function tick(state: GameState, heroPath: WorkMovement, guestPath: Movement, man
     } else if (walkToWork(state, job, heroPath)) {
       const nightWork = needsTorch(state, job.target, job.action)
       if (nightWork) lightTorch(state, job.action)
-      if (job.action === 'warm' && state.fireHours < .15) stoke(state)
+      if (job.action === 'warm' && state.fireHours < .15) {
+        const fuelMessage = stoke(state)
+        if (fuelMessage) notify(fuelMessage)
+      }
       sleeping = job.action === 'sleep'
       resting = job.action === 'restBench'
       job.progress += step
       if (job.progress + 1e-8 >= actions[job.action].hours) {
-        finish(state, job.target, job.action)
+        const previousStock = { ...state.stock }
+        const finished = finish(state, job.target, job.action)
+        const gathered = (Object.keys(goods) as Good[]).filter(key => state.stock[key] > previousStock[key])
+          .map(key => `+${state.stock[key] - previousStock[key]} ${goods[key]}`).join(', ')
         hero.queue.shift()
         const risky = nightWork && ['chop', 'uproot', 'split', 'rafters', 'roof'].includes(job.action)
         if (risky && Math.round(state.hours * 60) % 7 === 0) {
           hero.needs.health -= 8
-          notify(`${hero.name} забився за нічною роботою.`)
-        } else notify(`Виконано · ${actions[job.action].name}`)
+          notify(`${hero.name} забився за нічною роботою.${gathered ? ` ${gathered}` : ''}`)
+        } else notify(finished ?? (gathered || `Виконано · ${actions[job.action].name}`))
       }
     }
   } else {
     heroPath.destination = undefined
   }
 
-  const nearFire = distance(hero.position, fire) < 1.65 && state.fireHours > 0
+  const nearFire = !heroAway && distance(hero.position, fire) < 1.65 && state.fireHours > 0
   const nearStove = state.stoveHours > 0 && hasInterior(state.plots.cabin.stage) && distance(hero.position, sites.cabin) < .8
   const { needs } = hero
   needs.satiety = clamp(needs.satiety - 35 / 24 * step)
@@ -177,6 +193,12 @@ function tick(state: GameState, heroPath: WorkMovement, guestPath: Movement, man
   needs.warmth = clamp(needs.warmth + (warmth - (sleeping ? cold * .15 : cold + seasonalCold + (precipitation ? 2 : 0))) * step)
   const hardship = Math.min(needs.satiety, needs.warmth, needs.rest) < 20
   needs.health = clamp(needs.health + (hardship ? -1.6 : sleeping ? 2.5 : needs.satiety > 50 ? .7 : 0) * step)
+  if (heroAway) {
+    // The traveler has lodging and provisions on the road.
+    needs.satiety = Math.max(40, needs.satiety)
+    needs.warmth = Math.max(45, needs.warmth)
+    needs.rest = Math.max(35, needs.rest)
+  }
   if (needs.health === 0) {
     hero.queue.length = 0
     manualPath.length = 0
@@ -203,11 +225,6 @@ function regrowForest(state: GameState) {
   // When the edge is exhausted, an old stump can also give way to a new tree.
   const sites = cleared.length ? cleared : edge.filter(({ index }) => state.trees[index] === 'stump')
   for (const { index } of sites.slice(0, 2)) state.trees[index] = 'tree'
-}
-
-function transferOneLog(state: GameState) {
-  state.stock.wetWood--
-  state.stock.wood++
 }
 
 function lightTorch(state: GameState, action: ActionKey) {

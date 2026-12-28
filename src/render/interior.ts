@@ -7,7 +7,10 @@ import type { Point } from '../world/map'
 import { itemArt } from './itemArt'
 import type { SpriteKey } from './assetPaths'
 import type { SpriteLibrary } from './sprites'
-import { heroAsset, spouseAsset } from './variants'
+import { heroAsset, elderAsset, spouseAsset } from './variants'
+import { seasonAt } from '../core/calendar'
+import { elderLodges } from '../systems/elder'
+import { away } from '../systems/market'
 
 const roomWidth = 820
 const roomHeight = 462
@@ -30,6 +33,7 @@ const furnishings = {
 } satisfies Record<string, Slot>
 
 const clickable: InteriorTarget[] = ['stove', 'bed', 'table', 'chest', 'wheel', 'loom']
+const roomTargets = [...clickable, 'elder' as const]
 const floorDepth = (baseY: number) => 10 + baseY
 
 export class InteriorView {
@@ -79,8 +83,9 @@ export class InteriorView {
     const furniture = job && job.progress > 0 && (job.action === 'weaveRug' ? 'loom' : clickable.find(id => id === job.target))
     const heroX = furniture === 'stove' ? furnishings.stove[0] - 43 : furniture ? furnishings[furniture][0] + 28 : 511
     const heroY = furniture ? furnishings[furniture][1] + 13 : 327
-    this.piece('hero', heroAsset(state, 'full', festive), [heroX, heroY, 44, 92], floorDepth(heroY))
-    this.piece('spouse', spouseAsset(state, 'full', festive), [548, 258, 43, 88], floorDepth(258), !!state.family.spouse)
+    this.piece('hero', heroAsset(state, 'full', festive), [heroX, heroY, 44, 92], floorDepth(heroY), !away(state, 'hero'))
+    this.piece('spouse', spouseAsset(state, 'full', festive), [548, 258, 43, 88], floorDepth(258), !!state.family.spouse && !away(state, 'spouse'))
+    this.piece('elder', elderAsset(seasonAt(state.hours), 'idle'), [577, 272, 46, 84], floorDepth(272), elderLodges(state))
     const sleepOnStove = state.stoveHours > 0
     this.piece('cat', 'cat_sleep', sleepOnStove ? [478, 126, 31, 20] : [384, 364, 34, 22],
       floorDepth(sleepOnStove ? furnishings.stove[1] + .2 : 364),
@@ -91,7 +96,7 @@ export class InteriorView {
     const x = (point.x - this.root.x) / this.root.scale.x
     const y = (point.y - this.root.y) / this.root.scale.y
     const radius = 22 / this.root.scale.x
-    const visible = clickable.flatMap(id => {
+    const visible = roomTargets.flatMap(id => {
       const piece = this.pieces.get(id)
       return piece?.visible ? [{ id, piece }] : []
     }).sort((a, b) => b.piece.zIndex - a.piece.zIndex)
@@ -99,7 +104,7 @@ export class InteriorView {
       Math.abs(x - piece.x) <= piece.width / 2 && y >= piece.y - piece.height && y <= piece.y)
     if (direct) return direct.id
     let best = radius
-    let nearest: InteriorTarget | undefined
+    let nearest: typeof roomTargets[number] | undefined
     for (const { id, piece } of visible) {
       const distance = Math.hypot(x - piece.x, y - (piece.y - piece.height / 2))
       if (distance < best) {

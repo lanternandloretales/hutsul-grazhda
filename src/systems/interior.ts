@@ -7,8 +7,8 @@ export const stoveUpgrades = ['stoveWhitewash', 'stoveTileBand', 'stoveFullTile'
 
 export const houseActions = {
   stoveWhitewash: { name: 'Побілити піч', hours: 2, cost: { stone: 3 } },
-  stoveTileBand: { name: 'Обкласти піч пояском кахлів', hours: 3, cost: { stone: 4, tools: 1 } },
-  stoveFullTile: { name: 'Обкласти піч косівськими кахлями', hours: 4, cost: { stone: 6, tools: 1 } },
+  stoveTileBand: { name: 'Обкласти піч пояском кахлів', hours: 3, cost: { stone: 4, tools: 1, tiles: 2 } },
+  stoveFullTile: { name: 'Обкласти піч косівськими кахлями', hours: 4, cost: { stone: 6, tools: 1, tiles: 4 } },
   lightStove: { name: 'Розпалити піч', hours: .25 },
   bake: { name: 'Приготувати хліб і банош', hours: 1, cost: { flour: 2, water: 1 } },
   spin: { name: 'Напрясти вовни для ткання', hours: 1, cost: { wool: 1 } },

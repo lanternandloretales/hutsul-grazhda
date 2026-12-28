@@ -56,3 +56,6 @@ export function appleAsset(state: GameState, season = seasonAt(state.hours)): Sp
   return season === 'Весна' && untilRipe > 72 ? 'apple_tree_blossom' : 'apple_tree_empty'
 }
 
+export function elderAsset(season: Season, kind: 'portrait' | 'idle') {
+  return season === 'Зима' ? `elder_${kind}_winter` as const : `elder_${kind}` as const
+}

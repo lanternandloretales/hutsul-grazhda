@@ -2,14 +2,16 @@ import type { Good } from '../entities/inventory'
 import type { SpriteKey } from './assetPaths'
 
 export const itemArt = {
-  logs: 'item_logs', brush: 'item_firewood', wood: 'item_firewood', wetWood: 'item_firewood',
-  stone: 'item_stone', flour: 'item_flour', berries: 'item_berries_herbs', herbs: 'item_berries_herbs',
-  potato: 'item_vegetables', seed: 'item_vegetables', corn: 'item_vegetables', nails: 'item_iron_nails', salt: 'item_salt_topka',
-  axe: 'item_tools', tinderbox: 'item_tools', tools: 'item_tools', mushrooms: 'item_mushrooms',
+  logs: 'item_logs', brush: 'item_brushwood', wood: 'item_firewood',
+  stone: 'item_stone', flour: 'item_flour', berries: 'item_bilberries', herbs: 'item_herbs',
+  potato: 'item_potatoes', seed: 'item_seed_potatoes', corn: 'item_corn', nails: 'item_iron_nails', salt: 'item_salt_topka',
+  axe: 'item_axe', tinderbox: 'item_flint_steel', tools: 'item_tools', mushrooms: 'item_mushrooms',
+  rope: 'item_rope', apples: 'item_apples_fresh', water: 'item_water_bucket', tent: 'item_tent_rolled',
   driedApples: 'item_apples_dried', hay: 'item_hay', cheese: 'item_cheese_bryndza', honey: 'item_honey',
   eggs: 'item_eggs', milk: 'item_milk', bread: 'item_bread_banosh', smokedMeat: 'item_smoked_meat',
-  wool: 'item_wool', yarn: 'item_wool', linen: 'item_linen_cloth', lizhnyk: 'item_lizhnyk', leather: 'item_sheepskin_leather',
-} as const satisfies Partial<Record<Good, SpriteKey>>
+  wool: 'item_wool', yarn: 'item_wool_yarn', linen: 'item_linen_cloth', lizhnyk: 'item_lizhnyk', leather: 'item_sheepskin_leather',
+  tiles: 'stove_lvl3_off',
+} as const satisfies Record<Good, SpriteKey>
 
 export const currency = [
   { art: 'item_florins', name: 'Ринські', value: 60 },
