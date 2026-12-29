@@ -1,17 +1,21 @@
 import type { GameState } from '../core/state'
 import { porciniSeasonAt, seasonAt } from '../core/calendar'
 import { weatherAt } from '../core/weather'
-import { edibleGoods, goods, has, tableFoods, type Meal, type Good, type Supplies } from '../entities/inventory'
+import { kitchenTier } from '../entities/mastery'
+import { nutrition, edibleGoods, goods, has, tableFoods, type Meal, type Good, type Supplies } from '../entities/inventory'
 import { boulders, buildingSites, bushes, distance, fire, groveIndices, home, isYardProp, mushrooms, orchard, plots, tent, trees, guestPlace, yardPropSlots, type BuildingId, type Point } from '../world/map'
 import { isLivestockAction, livestockActions, livestockOffers } from './animals'
 import { buildings, camps, construction, constructionLock, dwelling, dwellingPhase, hasInterior, hayCapacity, type BuildAction } from './construction'
 import { furnishingActions, furnishingPlans, houseActions, interiorTargetAvailable, interiorTargets, isFurnishingAction, isInteriorTarget, stoveUpgrades } from './interior'
-import { damageAt } from './survival'
+import { damageAt, hayPerDay } from './survival'
 
 export const actions = {
   chop: { name: 'Зрубати дерево', hours: 1.5 },
   chopGrove: { name: 'Вирубати березовий гай', hours: 7 },
   packTent: { name: 'Розібрати прихисток і згорнути намет', hours: 2 },
+  removeFire: { name: 'Розібрати старе багаття', hours: .25 },
+  cookKulesha: { name: 'Зварити кулешу', hours: .5, cost: { flour: 2, water: 1 } },
+  cookBanosh: { name: 'Зварити банош', hours: .5, cost: { flour: 2, water: 1, cheese: 1 } },
   cookPotatoes: { name: 'Спекти й з’їсти бульбу', hours: 1, cost: { potato: 2 } },
   cookEggs: { name: 'Зварити й з’їсти яйця', hours: .5, cost: { eggs: 2, water: 1 } },
   cookMushrooms: { name: 'Приготувати й з’їсти гриби', hours: 1, cost: { mushrooms: 2 } },
@@ -34,8 +38,9 @@ export const actions = {
   till: { name: 'Скопати город', hours: 2 },
   sow: { name: 'Посадити бульбу', hours: 1, cost: { seed: 1 } },
   harvest: { name: 'Зібрати бульбу', hours: 1.5 },
+  gatherBrush: { name: 'Назбирати хмизу на узліссі', hours: 3 },
   gatherHay: { name: 'Накосити й скласти сіно', hours: 2 },
-  feedHay: { name: 'Взяти сіно на корм', hours: .5, cost: { hay: hayCapacity / 2 } },
+  feedHay: { name: 'Взяти сіно на корм', hours: .5, cost: { hay: 1 } },
   gatherStone: { name: 'Назбирати каміння на березі', hours: 4 },
   drawWater: { name: 'Набрати води', hours: .5 },
   millFlour: { name: 'Змолоти кукурудзу на борошно', hours: .75, cost: { corn: 2 } },
@@ -63,7 +68,13 @@ export function actionPrice(key: ActionKey) {
   if (isFurnishingAction(key)) return furnishingPlans[key].price
   return 0
 }
-export const getCost = (key: ActionKey): Supplies => {
+export const getCost = (key: ActionKey, state?: GameState): Supplies => {
+  if (state && key === 'feedHay') return { hay: Math.max(1, hayPerDay(state)) }
+  if (state && (key === 'cookKulesha' || key === 'cookBanosh')) {
+    const grain = state.stock.flour < 2 && state.stock.corn >= 2 ? { corn: 2 } : { flour: 2 }
+    const dairy = state.stock.cheese || !state.stock.milk ? { cheese: 1 } : { milk: 1 }
+    return { ...grain, water: 1, ...(key === 'cookBanosh' ? dairy : {}) }
+  }
   const action = actions[key]
   return 'cost' in action ? action.cost : {}
 }
@@ -74,6 +85,8 @@ export function harvestYield(state: GameState, id: string, action: ActionKey): S
   switch (action) {
     case 'packTent': return { tent: 1 }
     case 'chopGrove': return { logs: 12, wood: 8 }
+    case 'cookKulesha': return { kulesha: 2 }
+    case 'cookBanosh': return { banosh: 2 }
     case 'bake': return { bread: 2 }
     case 'sawBoards': return { boards: 3 }
     case 'makeTools': return { tools: 1 }
@@ -85,7 +98,8 @@ export function harvestYield(state: GameState, id: string, action: ActionKey): S
     case 'pickMushrooms': return { mushrooms: 3 + bonus }
     case 'pickApples': return { apples: 5 }
     case 'harvest': return { potato: 9, seed: 2, vegetables: 2 }
-    case 'gatherHay': return { hay: Math.min(hayCapacity - state.stock.hay, hayCapacity / 2 + steppe) }
+    case 'gatherBrush': return { wood: 4 }
+    case 'gatherHay': return { hay: Math.min(hayCapacity - state.stock.hay, 12 + steppe) }
     case 'gatherStone': return { stone: 2 }
     case 'drawWater': return { water: 2 }
     case 'collectHoney': return { honey: state.buildings.apiary === 2 ? 3 : 1 }
@@ -117,6 +131,8 @@ export const treeIndex = (id: string) => Number(id.slice(5))
 export const bushIndex = (id: string) => Number(id.slice(5))
 export const boulderIndex = (id: string) => Number(id.slice('boulder-'.length))
 export const mushroomIndex = (id: string) => Number(id.slice('mushroom-'.length))
+export const mealValue = (state: GameState, meal: Meal) =>
+  nutrition[meal] + (['kulesha','banosh','bread','cheese','smokedMeat','budz'].includes(meal) ? 2 * kitchenTier(state) : 0)
 export const food = (state: GameState, site?: string) =>
   (site === 'table' ? tableFoods : edibleGoods).find(key => state.stock[key] > 0)
 export const fuel = (state: GameState) => state.stock.wood > 0 ? 'wood' : undefined
@@ -137,7 +153,7 @@ export function siteActions(state: GameState, id: string): ActionKey[] {
     switch (id) {
       case 'stove': {
         const upgrade = stoveUpgrades[state.stoveLevel - 1]
-        return ['lightStove', 'bake', ...(upgrade ? [upgrade] : [])]
+        return ['lightStove', 'bake', 'cookKulesha', 'cookBanosh', ...(upgrade ? [upgrade] : [])]
       }
       case 'table': return ['eat']
       case 'wheel': return ['spin']
@@ -156,7 +172,9 @@ export function siteActions(state: GameState, id: string): ActionKey[] {
   }
   if (id === 'bag') return ['eat', 'heal']
   if (id === 'fire') {
-    const choices: ActionKey[] = ['fuel', 'warm', 'bake']
+    if (state.fireRemoved) return []
+    const choices: ActionKey[] = ['fuel', 'warm', 'cookKulesha', 'cookBanosh']
+    if (hasInterior(state.plots.cabin.stage)) choices.unshift('removeFire')
     if (state.stock.potato) choices.push('cookPotatoes')
     if (state.stock.eggs) choices.push('cookEggs')
     if (state.stock.mushrooms) choices.push('cookMushrooms')
@@ -178,6 +196,7 @@ export function siteActions(state: GameState, id: string): ActionKey[] {
     const next = buildings[building].phases[level]
     const choices: ActionKey[] = next && !constructionLock(state, next.action) ? [next.action] : []
     if (damageAt(state, id)) choices.unshift('repairSite')
+    if (building === 'woodshed' && level) choices.push('gatherBrush')
     if (building === 'bridge') choices.push('drawWater', 'gatherStone')
     if (building === 'haystack' && level) choices.push('gatherHay', 'feedHay')
     if (level) {
@@ -235,7 +254,7 @@ export function blocked(state: GameState, id: string, key: ActionKey, meal?: Mea
   if (lock) return lock
   if (!siteActions(state, id).includes(key)) return 'Ця робота вже недоступна.'
   if (key !== 'repairSite' && (damageAt(state, id) || (isInteriorTarget(id) || id === 'furnish') && damageAt(state, 'cabin')) &&
-    !['sleep', 'eat', 'heal', 'lightStove'].includes(key)) return 'Спершу полагодьте споруду.'
+    !['sleep', 'eat', 'heal', 'lightStove', 'drawWater', 'gatherStone', 'gatherBrush'].includes(key)) return 'Спершу полагодьте споруду.'
   if (key === 'honeAxe' && state.survival.toolQuality >= 2 && state.survival.toolWear === 0) return 'Лезо вже гостре.'
   if (key === 'forgeAxe' && state.survival.toolQuality === 3) return 'У вас уже є кована сокира.'
   if (key === 'heal' && !healAmount(state)) return 'Герой здоровий. Трави не потрібні.'
@@ -245,7 +264,7 @@ export function blocked(state: GameState, id: string, key: ActionKey, meal?: Mea
     if (n.satiety < 10) return 'Сильний голод. Спершу поїжте.'
     if (n.warmth < 10 && (state.stock.wood || !['chop', 'chopGrove', 'uproot'].includes(key))) return 'Переохолодження. Зігрійтеся біля вогню.'
   }
-  const cost = getCost(key)
+  const cost = getCost(key, state)
   if (!has(state.stock, cost)) {
     return 'Бракує: ' + (Object.keys(cost) as Good[]).filter(good => state.stock[good] < cost[good]!)
       .map(good => {
@@ -264,24 +283,30 @@ export function blocked(state: GameState, id: string, key: ActionKey, meal?: Mea
     return `Гриби виростуть через ≈ ${Math.ceil(state.mushrooms[mushroomIndex(id)] - state.hours)} год.`
   }
   if (key === 'pickApples') {
-    if (seasonAt(state.hours) === 'Зима') return 'Яблуня відпочиває до весни.'
+    if (seasonAt(state.hours) !== 'Осінь') return 'Яблука збирають восени.'
     if (state.orchardReadyAt! > state.hours) return `Яблука достигнуть через ≈ ${Math.ceil(state.orchardReadyAt! - state.hours)} год.`
+  }
+  if (seasonAt(state.hours) === 'Зима') {
+    if (key === 'gatherHay') return 'Взимку сіно можна купити на ярмарку або в купця.'
+    if (key === 'sow') return 'Земля замерзла. Садити можна навесні.'
   }
   if (key === 'gatherHay' && state.stock.hay >= hayCapacity) return 'Стіг повний.'
   if (key === 'feedHay' && !livestockActions.some(action => livestockOffers[action].site === 'stable' && state.livestock[action] !== undefined)) {
     return 'Спершу придбайте худобу для кошари або стайні.'
   }
+  if (key === 'feedHay' && !state.survival.unfed && !state.survival.feedDue) return 'Худоба ще сита. Узимку годуємо о шостій ранку.'
   if (key === 'harvest' && state.plots[id].readyAt > state.hours) {
     return `До врожаю ≈ ${Math.ceil(state.plots[id].readyAt - state.hours)} год.`
   }
   if (key === 'eat') {
-    if (meal && !state.stock[meal]) return 'Обрана їжа закінчилася. Виберіть іншу порцію.'
+    const choices: readonly Meal[] = id === 'table' ? tableFoods : edibleGoods
+    if (meal && (!state.stock[meal] || !choices.includes(meal))) return 'Обрана їжа закінчилася. Виберіть іншу порцію.'
     if (id === 'table' && !state.tableSet) return 'Спершу накрийте стіл.'
-    if (!food(state, id)) return 'Немає готової їжі. На вогнищі зваріть банош із борошна й води або зберіть афини.'
+    if (!food(state, id)) return 'Немає готової їжі. Зваріть кулешу з борошна й води або зберіть афини.'
   }
   if ((key === 'fuel' || key === 'lightStove') && !fuel(state)) return 'Бракує дров. Зрубайте дерево або розколіть колоду.'
-  if (id === 'fire' && (key === 'bake' || key in cookedMeals) && state.fireHours <= 0) return 'Спершу розпаліть вогнище.'
-  if (key === 'bake' && id === 'stove' && state.stoveHours <= 0) return 'Спершу розпаліть піч.'
+  if (id === 'fire' && (key === 'cookKulesha' || key === 'cookBanosh' || key in cookedMeals) && state.fireHours <= 0) return 'Спершу розпаліть вогнище.'
+  if (['bake', 'cookKulesha', 'cookBanosh'].includes(key) && id === 'stove' && state.stoveHours <= 0) return 'Спершу розпаліть піч.'
   if (key === 'drawWater' && id === 'barrel' && weatherAt(state.hours) !== 'rain') return 'Дощівку можна зібрати під час дощу.'
   if (key === 'milkAnimals' || key === 'collectEggs' || key === 'collectHoney' || key === 'shearSheep') {
     if (state.survival.unfed && (key === 'milkAnimals' || key === 'shearSheep')) return 'Худоба голодна. Дайте сіно.'

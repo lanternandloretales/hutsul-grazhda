@@ -1,0 +1,184 @@
+import assert from 'node:assert/strict'
+import { createServer } from 'vite'
+import { launchGameBrowser } from './headless.mjs'
+
+const server = await (await createServer({ server: { host:'127.0.0.1', port:5199, hmr:false } })).listen()
+let browser
+try {
+  browser = await launchGameBrowser()
+  for (const [width,height] of [[844,390],[2560,1080]]) {
+    const page = await browser.newPage({ viewport:{width,height}, hasTouch: width===844, isMobile:width===844 })
+    const cdp = await page.context().newCDPSession(page)
+    const errors = []
+    page.on('pageerror',e=>errors.push(e.message))
+    page.on('console',m=>{ if (m.type()==='error') errors.push(m.text()) })
+    page.setDefaultTimeout(60000)
+    const loc = selector => page.locator(selector)
+    const click = selector => loc(selector).click()
+    await page.goto(server.resolvedUrls.local[0])
+    const save = await page.evaluate(async () => {
+      const {Scene} = await import('/src/render/scene.ts')
+      const {newGame} = await import('/src/core/state.ts')
+      const {hire} = await import('/src/systems/dynasty.ts')
+      const {inviteMerchant,departForFair} = await import('/src/systems/market.ts')
+      const {dateHours} = await import('/src/core/calendar.ts')
+      const render = Scene.prototype.render
+      Scene.prototype.render = function(...args) {
+        render.apply(this,args)
+        window.view = this
+        window.preview = args[6]
+        window.farm = args[0]
+      }
+      const s = newGame('Лук’ян')
+      s.speed = 0
+      s.hours = dateHours(1845,12,9)+12
+      s.guest.phase = 'done'
+      s.camp = 'packed'
+      s.plots.cabin.stage='fortress'
+      s.houseLevel=2
+      s.plots.garden={stage:'sown',readyAt:s.hours-1}
+      Object.assign(s.buildings,{gate:3,haystack:1,stable:3,coop:1,kennel:1,cellar:2,komora:1,woodshed:1})
+      Object.assign(s.livestock,{buySheep:1,buyHen:1,buyRooster:1,buyDog:1,adoptCat:1})
+      Object.assign(s.furnishings,{table:2,bed:2,loom:1,loomDeployed:true,wheel:1,chest:2,cradle:1})
+      Object.assign(s.elder,{introduced:true,endorsed:true,home:'resident',farewellAt:s.hours+720})
+      s.family.spouse='Марічка'
+      s.family.spouseType='carpathian'
+      s.stoveHours=8
+      s.money=346.75
+      s.honor=172
+      for (const key of Object.keys(s.stock)) s.stock[key]=15
+      s.stock.hay=82
+      hire(s,'shepherd','wool')
+      inviteMerchant(s)
+      departForFair(s,'hero')
+      s.hours+=24
+      return s
+    })
+    await click('[data-names] button[type=submit]')
+    const load = async s => {
+      await loc('[data-import-file]').setInputFiles({name:'farm.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(s))})
+      await page.waitForFunction(name=>window.farm?.hero.name===name && window.view.nodes.get('cabin').hasImage,s.hero.name)
+    }
+    async function check(label) {
+      assert.ok(await loc('.holdings').evaluate(el=>{
+        if (el.textContent.includes('aria-') || el.querySelectorAll('button').length!==11) return false
+        el.scrollLeft=el.scrollWidth
+        const accessible = el.lastElementChild.getBoundingClientRect().right <= el.getBoundingClientRect().right + 1
+        el.scrollLeft=0
+        return accessible
+      }))
+      const faults = await page.evaluate(()=>{
+        const bad = []
+        for (const el of document.querySelectorAll('.hud-top,.hud-bottom,.work-panel,.holdings,button,select,summary')) {
+          const r = el.getBoundingClientRect()
+          if (!r.width || !r.height) continue
+          if (el.matches('button,select,summary')) {
+            if (r.width<43.99 || r.height<43.99) bad.push([el.outerHTML.slice(0,60),r.width,r.height])
+          } else if (r.left<0 || r.top<0 || r.right>innerWidth+1 || r.bottom>innerHeight+1 || el.scrollWidth>el.clientWidth+1 && !el.matches('.holdings')) {
+            bad.push([el.className,r.toJSON(),el.scrollWidth])
+          }
+        }
+        const panel = document.querySelector('[data-panel]')
+        panel.scrollTop=panel.scrollHeight
+        if (panel.scrollHeight-panel.clientHeight-panel.scrollTop>2) bad.push('scroll')
+        panel.scrollTop=0
+        return bad
+      })
+      if (faults.length) console.log(width,label,JSON.stringify(faults.slice(0,8)))
+      errors.push(...faults)
+      await page.screenshot({path:'node_modules/'+width+'-'+label+'.jpg'})
+    }
+    await load(save)
+    await click('[data-menu=travel]')
+    await click('[data-fair]')
+    await loc('[data-deal]').first().waitFor()
+    await check('fair')
+    await loc('[data-buy-animal=buyCow]').click({trial:true})
+    delete save.market.trip
+    save.hero.name='Михайло'
+    await load(save)
+    await click('[data-menu=store]')
+    await check('store')
+    await click('[data-menu=home]')
+    await click('[data-site=cabin]')
+    await loc('[data-inside]').waitFor()
+    await page.waitForTimeout(800)
+    await check('yard')
+    await click('[data-inside]')
+    await page.waitForFunction(()=>['shell','elder','spouse','loom','table','stove','provisions','cat'].every(id=>window.view.room.pieces.get(id)?.visible))
+    await check('room')
+    assert.ok(await page.evaluate(()=>{
+      const room=window.view.room
+      const {x,y,width,height}=room.pieces.get('shell').getBounds()
+      return x>=0 && x+width<=innerWidth && y>=document.querySelector('.hud-top').getBoundingClientRect().bottom &&
+        y+height<=document.querySelector('.hud-bottom').getBoundingClientRect().top && !!document.querySelector('.worker:not([hidden])')
+    }), 'room bounds and worker')
+    await page.evaluate(()=>{
+      window.farm.dynasty.spouse.job={target:'loom',action:'weave',duty:'textiles',progress:.25}
+    })
+    await page.waitForFunction(()=>window.view.room.pieces.get('loom').texture === window.view.library.textures.get('loom_weaving') && window.view.library.textures.has('loom_weaving'))
+    await page.evaluate(()=>delete window.farm.dynasty.spouse.job)
+    await click('[data-outside]')
+    const states = [[0,0,'tilled',0,'haystack_base','drovitnia_empty','garden_empty'],
+      [40,2,'sown',1,'haystack_half','drovitnia_empty','garden_plot'],
+      [82,15,'sown',-1,'haystack','drovitnia','garden_ripe']]
+    for (const row of states) {
+      await page.evaluate(([hay,wood,stage,offset])=>{
+        const s=window.farm
+        Object.assign(s.stock,{hay,wood})
+        s.plots.garden={stage,readyAt:s.hours+offset}
+      },row)
+      await page.waitForFunction(keys=>['haystack','woodshed','garden'].every((id,i)=>window.view.nodes.get(id).previous===keys[i]),row.slice(4))
+    }
+    console.log(width,'layout checked')
+    if (!process.env.LAYOUT_ONLY) {
+      async function cycle(i) {
+        await page.evaluate(i=>{
+          window.preview.season = ['Зима','Весна','Літо','Осінь'][i%4]
+          window.preview.time = ['night','morning','day','evening'][i%4]
+          document.querySelector('[data-menu=home]').click()
+          document.querySelector('[data-inside]').click()
+        },i)
+        await page.waitForFunction(()=>window.view.room.root.visible && window.view.season===window.preview.season && window.view.slope.fade===1)
+        await page.evaluate(()=>document.querySelector('[data-outside]').click())
+        await page.waitForFunction(()=>window.view.world.visible && window.view.nodes.get('cabin').hasImage)
+        await page.waitForFunction(()=>window.view.nodes.get('sheep').root.visible === (window.preview.season !== 'Зима'))
+      }
+      async function sample() {
+        await cdp.send('HeapProfiler.collectGarbage')
+        const {usedSize} = await cdp.send('Runtime.getHeapUsage')
+        const {jsEventListeners} = await cdp.send('Memory.getDOMCounters')
+        const {result} = await cdp.send('Runtime.evaluate',{expression:
+          '[window,document,document.querySelector("canvas"),document.querySelector("#app")].map(e=>getEventListeners(e).pointerdown?.length||0)',includeCommandLineAPI:true,returnByValue:true})
+        const counts = await page.evaluate(async ()=>{
+          const v = window.view
+          const stamps = []
+          for(let i=0;i<26;i++) stamps.push(await new Promise(requestAnimationFrame))
+          const intervals = stamps.slice(1).map((t,i)=>t-stamps[i]).sort((a,b)=>a-b)
+          return {ticker:v.app.ticker.count,taps:v.app.stage.listenerCount('pointertap'),world:v.world.listenerCount('pointertap'),
+            pieces:v.room.pieces.size, nodes:v.nodes.size,textures:v.library.textures.size, fps:Math.round(10000/intervals[12])/10}
+        })
+        return {...counts, pointerdown:result.value, listeners:jsEventListeners,heapMiB:Math.round(usedSize/104857.6)/10}
+      }
+      for (let i=1;i<=4;i++) await cycle(i)
+      const before=await sample()
+      console.log(width,'warm',before)
+      for (let i=1;i<=30;i++) {
+        await cycle(i)
+        if (i%10===0) console.log(width,'cycles',i)
+      }
+      await page.evaluate(()=>{window.preview.season='Зима'; window.preview.time='night'})
+      await page.waitForFunction(()=>window.view.season==='Зима' && window.view.slope.fade===1)
+      const after=await sample()
+      console.log(width,'after',after)
+      for (const key of ['pointerdown','ticker','taps','world','pieces','nodes']) assert.deepEqual(after[key],before[key],key)
+      assert.ok(after.heapMiB < before.heapMiB+8 && after.listeners<=before.listeners+4)
+      assert.ok(after.fps>=before.fps*.7,'sustained FPS loss')
+    }
+    assert.deepEqual(errors,[])
+    await page.close()
+  }
+} finally {
+  await browser?.close()
+  await server.close()
+}

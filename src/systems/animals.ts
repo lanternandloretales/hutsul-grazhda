@@ -1,3 +1,4 @@
+import { seasonAt } from '../core/calendar'
 import type { GameState } from '../core/state'
 import type { SpriteKey } from '../render/assetPaths'
 import { buildingSites, home, type BuildingId, type Point } from '../world/map'
@@ -38,6 +39,7 @@ export const isNight = (hours: number) => hours % 24 < 6 || hours % 24 >= 20
 export const gateOpen = (state: GameState) => state.buildings.gate > 0 && (state.gateOverride ?? !isNight(state.hours))
 
 export function wolfRisk(state: GameState) {
+  if (state.livestock.buyDog !== undefined && !gateOpen(state) && state.buildings.gate && !state.survival.damage.gate) return 0
   return .18 * yardProtection(state)
 }
 
@@ -88,10 +90,11 @@ const catViews = {
   cat_ward: { sprite: 'cat_ward', center: { x: home.x + 2.3, y: home.y + 1.2 }, size: 21, roam: { x: .1, y: .1 } },
 } satisfies Record<string, Animal>
 
-export function catActivity(state: GameState) {
+export function catActivity(state: GameState, hour = state.hours % 24, winter = seasonAt(state.hours) === 'Зима') {
   if (state.livestock.adoptCat === undefined) return undefined
-  const hour = state.hours % 24
-  if (isNight(state.hours)) return 'cat_ward'
+  if (isNight(hour) || winter) {
+    return ['roof','fortress'].includes(state.plots.cabin.stage) ? 'cat_sleep' : 'cat_ward'
+  }
   if (hour >= 16) return 'cat_hunt'
   if (hour >= 11 && hour < 15 && ['roof', 'fortress'].includes(state.plots.cabin.stage)) return 'cat_sleep'
   return 'cat_walk'
@@ -99,11 +102,12 @@ export function catActivity(state: GameState) {
 
 export const animalViews: Animal[] = [...domesticFlocks.flatMap(flock => flock.animals), ...Object.values(catViews)]
 
-export function visibleAnimals(state: GameState) {
+export function visibleAnimals(state: GameState, hour = state.hours % 24, winter = seasonAt(state.hours) === 'Зима') {
+  const sheltered = isNight(hour) || winter
   const visible: Animal[] = []
   for (const { action, animals } of domesticFlocks) {
     const acquired = state.livestock[action]
-    if (acquired === undefined) continue
+    if (acquired === undefined || sheltered && action !== 'buyDog') continue
     visible.push(animals[0])
     if (!animals[1]) continue
     const rooster = state.livestock.buyRooster
@@ -112,7 +116,7 @@ export function visibleAnimals(state: GameState) {
     const age = (state.hours - pairedAt) % (14 * 24)
     if (action === 'buyDog' ? state.hours - acquired < 5 * 24 : age >= 48 && age < 7 * 24) visible.push(animals[1])
   }
-  const cat = catActivity(state)
+  const cat = catActivity(state, hour, winter)
   if (cat && cat !== 'cat_sleep') visible.push(catViews[cat])
   return visible
 }

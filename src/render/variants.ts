@@ -58,10 +58,9 @@ export function seasonalTreeAssets(season: Season) {
 }
 
 export function appleAsset(state: GameState, season = seasonAt(state.hours)): SpriteKey {
-  const untilRipe = (state.orchardReadyAt ?? state.hours) - state.hours
-  if (season === 'Зима') return 'apple_tree_empty'
-  if (untilRipe <= 0) return 'apple_tree'
-  return season === 'Весна' && untilRipe > 72 ? 'apple_tree_blossom' : 'apple_tree_empty'
+  if (season === 'Весна') return 'apple_tree_blossom'
+  return season === 'Осінь' && state.orchardReadyAt !== null && state.orchardReadyAt <= state.hours
+    ? 'apple_tree' : 'apple_tree_empty'
 }
 
 export function elderAsset(season: Season, kind: 'portrait' | 'idle') {

@@ -1,3 +1,4 @@
+import { contracts, duties } from '../entities/dynasty'
 import type { Scene } from '../render/scene'
 import type { GameState } from '../core/state'
 import { actions, resumable } from '../systems/actions'
@@ -14,6 +15,8 @@ function progress(state: GameState, id: string) {
     const fraction = job.progress / actions[job.action].hours
     return job.progress ? `Робота · ${Math.floor(100 * fraction)}%` : 'Будівництво · 0%'
   }
+  if (id === 'garden' && state.plots.garden.stage === 'sown' && state.hours >= state.plots.garden.readyAt) return 'Урожай достиг'
+  if (id === 'fire' && !state.fireRemoved && !state.fireHours) return 'Згасло'
   if (id === 'tent' && state.camp === 'kurenFrame') return 'Курінь · 1/2'
   if (id === 'cabin') {
     const stage = state.plots.cabin.stage
@@ -31,12 +34,21 @@ function progress(state: GameState, id: string) {
 export class WorldOverlay {
   private header: HTMLElement
   private footer: HTMLElement
+  private workers: HTMLElement[] = []
   private labels = new Map<string, HTMLElement>()
   private chips = new Map<string, HTMLElement>()
 
   constructor(root: HTMLElement, private panel: HTMLElement) {
     this.header = root.querySelector('.hud-top')!
     this.footer = root.querySelector('.hud-bottom')!
+    // No worker portraits are shipped. Keep their own names attached to their work sites.
+    for (const _ of Object.keys(contracts)) {
+      const tag = document.createElement('span')
+      tag.className = 'world-label stage-progress worker'
+      tag.hidden = true
+      root.append(tag)
+      this.workers.push(tag)
+    }
     const bar = root.querySelector('[data-visitors]')!
     for (const [id, name] of Object.entries(visitors)) {
       const label = document.createElement('button')
@@ -52,7 +64,7 @@ export class WorldOverlay {
       root.append(label)
       this.labels.set(id, label)
     }
-    for (const id of ['tent', 'cabin', 'garden', ...buildingIds]) {
+    for (const id of ['fire', 'tent', 'cabin', 'garden', ...buildingIds]) {
       const label = document.createElement('span')
       label.className = 'world-label stage-progress'
       label.dataset.progress = id
@@ -66,6 +78,16 @@ export class WorldOverlay {
     const width = scene.app.screen.width
     const top = this.header.offsetTop + this.header.offsetHeight + 5
     const bottom = this.footer.getBoundingClientRect().top - 5
+    this.workers.forEach((tag, i) => {
+      const p = scene.workerPosition(state, i)
+      tag.hidden = !p || p.y < top || p.y > bottom - 23 || p.x < 0 || p.x > width
+      if (!p || tag.hidden) return
+      const {contract, hand} = state.dynasty.workers[i]
+      const title = contracts[contract].name + (hand.job ? ' · ' + duties[hand.job.duty] : '')
+      if (tag.textContent !== title) tag.textContent = title
+      const half = tag.offsetWidth / 2
+      tag.style.transform = 'translate(' + Math.round(clamp(p.x,half,width-half)-half) + 'px,' + Math.round(p.y) + 'px)'
+    })
     let labelHeight = 0
     let previousVisitorRight = 0
     let previousVisitorY = -Infinity
@@ -91,6 +113,7 @@ export class WorldOverlay {
         previousVisitorRight = x + half
         previousVisitorY = y
       }
+      if (y - label.offsetHeight < top) { label.hidden = true; continue }
       if (target === id) labelHeight = label.offsetHeight + bounds.top - y
       x = clamp(x, half + 4, width - half - 4)
       label.style.transform = `translate(${Math.round(x)}px,${Math.round(y)}px) translate(-50%,-100%)`

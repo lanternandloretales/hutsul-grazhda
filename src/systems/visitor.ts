@@ -1,3 +1,4 @@
+import { gain } from '../entities/mastery'
 import type { GameState } from '../core/state'
 import { food } from './actions'
 
@@ -9,7 +10,7 @@ export const replies = {
 } as const
 export type Reply = keyof typeof replies
 
-export function answerGuest(state: GameState, reply: Reply): string | undefined {
+export function answerGuest(state: GameState, reply: Reply, notify?: (text: string) => void): string | undefined {
   if (state.guest.phase !== 'waiting') return
   if (reply === 'share') {
     const meal = food(state)
@@ -24,6 +25,7 @@ export function answerGuest(state: GameState, reply: Reply): string | undefined 
   } else {
     state.honor = Math.max(-100, state.honor - 2)
   }
+  if (reply !== 'turnAway') gain(state.dynasty.skills, 'trade', 8, notify, state.hero.name)
   state.guest.phase = 'leaving'
   return reply === 'share' ? 'Петро подякував і залишив дрова та борошно.'
     : reply === 'greet' ? 'Петро залишив дві садивні бульби.' : 'Петро мовчки рушив додому.'

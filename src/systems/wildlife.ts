@@ -1,7 +1,7 @@
 import { seasonAt } from '../core/calendar'
 import type { GameState } from '../core/state'
 import type { SpriteKey } from '../render/assetPaths'
-import { nightVisit, type LivestockAction } from './animals'
+import { wolfRisk, nightVisit, type LivestockAction } from './animals'
 
 export const wildlifeEvents = {
   bearTracks: {
@@ -11,6 +11,10 @@ export const wildlifeEvents = {
   winterWolves: {
     title: 'Зграя вовків узимку', sprite: 'wolf',
     description: 'Із засніженого узлісся долинає протяжне виття. За потічком йому озивається решта зграї.',
+  },
+  wolvesRepelled: {
+    title: 'Пес відігнав вовків', sprite: 'wolf',
+    description: 'Щойно за брамою зарипів сніг, пес здійняв ґвалт. Вовки покрутилися під тином і подалися до лісу. Отара ціла.',
   },
   forestDeer: {
     title: 'Олень на узліссі', sprite: 'deer',
@@ -41,13 +45,14 @@ export function wildlifeEncounterAtHour(state: GameState, hour: number): Wildlif
   const day = Math.floor(state.hours / 24)
   const encounterDay = day % 14 === 7
   if (hour === 22) {
-    if (day > 20 && day % 9 === 6 && seasonAt(state.hours) !== 'Зима') {
+    if (day > 20 && day % 61 === 6 && seasonAt(state.hours) !== 'Зима') {
       const lost = nightVisit(state, true)
       if (lost) return { kind: 'bearAttack', lost }
     }
+    if (!encounterDay || seasonAt(state.hours) !== 'Зима') return
     const lost = nightVisit(state)
     if (lost) return { kind: 'wolfAttack', lost }
-    if (encounterDay && seasonAt(state.hours) === 'Зима') return { kind: 'winterWolves' }
+    return { kind: wolfRisk(state) === 0 ? 'wolvesRepelled' : 'winterWolves' }
   }
   if (hour === 10 && encounterDay && seasonAt(state.hours) !== 'Зима') {
     return { kind: woodlandEncounters[Math.floor(day / 14) % woodlandEncounters.length] }

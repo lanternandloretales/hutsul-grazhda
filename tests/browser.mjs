@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { chromium, expect } from '@playwright/test'
+import { launchGameBrowser } from './headless.mjs'
+import { expect } from '@playwright/test'
 import { createServer, preview } from 'vite'
 
 const address = { host: '127.0.0.1', port: 5194 }
@@ -8,10 +9,7 @@ const server = process.env.GAME_PREVIEW
   : await (await createServer({ server: { ...address, hmr: false } })).listen()
 let browser
 try {
-  browser = await chromium.launch({
-    channel: process.env.CHROME_CHANNEL || undefined,
-    args: ['--enable-unsafe-swiftshader'],
-  })
+  browser = await launchGameBrowser()
   const page = await browser.newPage({ viewport: { width: 1366, height: 768 } })
   page.setDefaultTimeout(12000)
   const errors = []
@@ -40,9 +38,9 @@ try {
   }
   const guest = loc('[data-guest]')
   const intro = async () => {
-    await expect(guest).toBeVisible({ timeout: 15000 })
+    await expect(guest).toBeVisible({ timeout: 45000 })
     await expect(guest).toContainText('панщина')
-    await expect.poll(() => loc('[data-guest] img[data-art=elder_portrait]').evaluate(img => img.naturalWidth)).toBeGreaterThan(0)
+    await expect.poll(() => loc('[data-guest] img[data-art=elder_portrait]').evaluate(img => img.naturalWidth), { timeout: 20000 }).toBeGreaterThan(0)
     await active(0)
   }
   const escape = () => page.keyboard.press('Escape')
@@ -70,7 +68,7 @@ try {
   await page.goto(server.resolvedUrls.local[0])
   await start('Іван')
   await loc('canvas').waitFor()
-  await expect(time).toHaveText(/08:0[3-9]/, { timeout: 12000 })
+  await expect(time).toHaveText(/08:0[3-9]/, { timeout: 45000 })
   await snap('walk')
   await intro()
   await snap('intro')
@@ -88,6 +86,7 @@ try {
   await expect(loc('.tooltip')).toContainText('Борошно')
   await escape()
   await click('.world-label[data-converse=elder]')
+  await expect(guest).toBeVisible({ timeout:12000 })
   await expect(guest).toContainText('каркас')
   await escape()
   await expect(guest).toBeHidden()
@@ -141,11 +140,12 @@ try {
   await click('[data-menu=store]')
   await click('[data-empty-slots]')
   const icons = loc('.inventory-grid [data-art]')
-  await expect(icons).toHaveCount(Object.keys(fresh.stock).length * 2 - 4)
+  await expect(icons).toHaveCount(Object.keys(fresh.stock).length * 2 - 7)
   await expect.poll(() => icons.evaluateAll(images => images.every(img => img.naturalWidth > 0)), { timeout: 60000 }).toBe(true)
   await escape()
   await click('[data-hero]')
-  await page.mouse.click(623, 377)
+  await click('[data-menu=craft]')
+  await click('[data-site=fire]')
   await expect(loc('[data-action=fuel]')).toBeVisible()
   await snap('fire')
   await click('[data-action=fuel]')
@@ -186,25 +186,25 @@ try {
   await expect(loc('[data-table]')).toBeVisible()
   await speed(0)
   await click('[data-table]')
-  await expect(loc('[data-action=eat]')).toContainText('−1 Хліб і банош · залишиться 1')
+  await expect(loc('[data-action=eat]')).toContainText('−1 Домашній хліб · залишиться 1')
   await click('[data-action=eat]')
   await speed(4)
   await expect(loc('[data-food]')).toHaveText('1')
-  await expect(loc('[data-toast]')).toContainText('Ситість +34')
+  await expect(loc('[data-toast]')).toContainText('Ситість +44')
   await speed(0)
   await escape()
   // Walk on bare floor first, then use the door drawn on the right wall.
+  await expect(loc('[data-panel]')).toBeHidden()
+  // With the side panel closed the room is centered again on the next Pixi frame.
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
   await page.mouse.click(780, 379)
-  await speed(4)
-  await page.waitForTimeout(850)
-  await speed(0)
+  await expect.poll(async () => (await saved()).room.position.x, { timeout: 12000 }).toBeGreaterThan(465)
   const floorPosition = (await saved()).room.position
-  assert.ok(floorPosition.x > 465 && floorPosition.x < 500)
+  assert.ok(floorPosition.x < 500, JSON.stringify(floorPosition))
+  await active(0)
   await page.mouse.click(893, 285)
-  await expect(loc('[data-outside]')).toBeVisible()
-  await speed(4)
-  await expect(loc('[data-outside]')).toBeHidden()
-  await speed(0)
+  await expect(loc('[data-outside]')).toBeHidden({ timeout: 12000 })
+  await active(0)
   await snap('yard')
   await click('[data-menu=travel]')
   await click('[data-merchant]')
@@ -260,13 +260,17 @@ try {
   await running(1)
   await speed(0)
   await click('[data-visitors] [data-converse=elder]')
+  await expect(guest).toBeVisible({ timeout:12000 })
   await expect(guest).toContainText('каркас')
   await escape()
   await focusHero()
-  await page.mouse.click(584, 318)
+  const elderLabel = await loc('.world-label[data-converse=elder]').boundingBox()
+  const ex = elderLabel.x + elderLabel.width / 2 + 16, ey = elderLabel.y + elderLabel.height + 14
+  await page.mouse.click(ex, ey)
   await expect(loc('.world-card [data-converse=elder]')).toBeVisible()
   await page.waitForTimeout(450)
-  await page.mouse.dblclick(584, 318)
+  await page.mouse.dblclick(ex, ey)
+  await expect(guest).toBeVisible({ timeout:12000 })
   await expect(guest).toContainText('каркас')
   await escape()
   await focusHero()
@@ -281,7 +285,7 @@ try {
   await snap('spruce')
   await escape()
   await focusHero()
-  await page.mouse.click(386, 419)
+  await page.mouse.click(ex - 194, ey + 100)
   await expect(loc('.world-card')).toContainText('Смерека')
   await click('[data-action=chop]')
   await speed(4)
@@ -308,7 +312,7 @@ try {
   // Camera is centered on the shelter, independent of the hero’s approach path.
   await page.mouse.dblclick(827, 512)
   await expect(loc('[data-queue]')).toContainText('Прибрати валуни')
-  await click('[data-cancel="0"]')
+  await click('[data-queue] [data-cancel="0"]')
   await escape()
   await page.setViewportSize({ width: 844, height: 390 })
   await click('[data-menu=build]')

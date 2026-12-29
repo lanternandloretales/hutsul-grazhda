@@ -1,8 +1,8 @@
 import type { GameState } from '../core/state'
-import { goods, nutrition, transfer, type Meal } from '../entities/inventory'
+import { goods, transfer, type Meal } from '../entities/inventory'
 import { seasonKey } from '../core/calendar'
 import { writeChronicle } from '../core/chronicle'
-import { actionPrice, boulderIndex, bushIndex, cookedMeals, food, healAmount, fuel, getCost, harvestYield, mushroomIndex, treeIndex, type ActionKey } from './actions'
+import { mealValue, actionPrice, boulderIndex, bushIndex, cookedMeals, food, healAmount, fuel, getCost, harvestYield, mushroomIndex, treeIndex, type ActionKey } from './actions'
 import { isLivestockAction } from './animals'
 import { buildings, dwelling, dwellingPhase } from './construction'
 import { finishFurnishing, isFurnishingAction } from './interior'
@@ -26,7 +26,7 @@ export function stoke(state: GameState) {
 
 export function finish(state: GameState, id: string, key: ActionKey, meal?: Meal) {
   const plot = state.plots[id]
-  transfer(state.stock, getCost(key), -1)
+  transfer(state.stock, getCost(key, state), -1)
   state.money -= actionPrice(key)
   if (isLivestockAction(key)) {
     state.livestock[key] = state.hours
@@ -56,6 +56,10 @@ export function finish(state: GameState, id: string, key: ActionKey, meal?: Meal
   transfer(state.stock, harvestYield(state, id, key))
   const carpathian = state.family.spouseType === 'carpathian' ? 1 : 0
   switch (key) {
+    case 'removeFire':
+      state.fireRemoved = true
+      state.fireHours = 0
+      return 'Старе багаття розібрано.'
     case 'packTent': state.camp = 'packed'; return 'Прихисток розібрано · +1 намет у коморі.'
     case 'chopGrove':
     case 'chop':
@@ -89,7 +93,12 @@ export function finish(state: GameState, id: string, key: ActionKey, meal?: Meal
       if (!kind || !state.stock[kind]) break
       state.stock[kind]--
       if (!food(state, 'table')) state.tableSet = false
-      return eatMeal(state, nutrition[kind], '−1 ' + goods[kind] + ' · залишилось ' + state.stock[kind])
+      const { needs } = state.hero
+      if (kind === 'kulesha' || kind === 'banosh') needs.warmth = Math.min(100, needs.warmth + (kind === 'banosh' ? 16 : 8))
+      if (kind === 'bread' || kind === 'banosh' || kind === 'kulesha') {
+        needs.rest = Math.min(100, needs.rest + (kind === 'bread' ? 12 : kind === 'banosh' ? 8 : 3))
+      }
+      return eatMeal(state, mealValue(state, kind), '−1 ' + goods[kind] + ' · залишилось ' + state.stock[kind])
     }
     case 'cookEggs': case 'cookMushrooms': case 'cookPotatoes':
       return eatMeal(state, cookedMeals[key], Object.entries(getCost(key)).map(([name, count]) =>
@@ -112,7 +121,7 @@ export function finish(state: GameState, id: string, key: ActionKey, meal?: Meal
       state.market.harvestSeason = season
       state.market.harvests++
       break
-    case 'feedHay': state.survival.unfed = false; return 'Худобу нагодовано сіном.'
+    case 'feedHay': delete state.survival.feedDue; state.survival.unfed = false; return 'Худобу нагодовано сіном.'
     case 'upgradeHouse':
       state.houseLevel = 2
       writeChronicle(state, 'Родина розбудувала хату.')

@@ -16,7 +16,7 @@ const atPercent = (x: number, y: number): Point => ({ x: x * mapSize / 100, y: y
 export const home = atPercent(45, 55.5)
 export const heroStart = atPercent(51, 55.3)
 export const tent = atPercent(40.5, 54)
-export const fire = atPercent(47.1, 55.3)
+export const fire = atPercent(36.4, 56.5)
 export const bridge = atPercent(81.5, 79)
 export const bridgeRow = bridge.y
 export const entrance = atPercent(55, 64)

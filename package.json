@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "vite",
     "test": "vitest run",
+    "test:stress": "node tests/stress.mjs",
+    "test:visual": "node tests/visual.mjs",
     "test:browser": "node tests/browser.mjs",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview"

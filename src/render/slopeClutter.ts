@@ -26,7 +26,7 @@ function channelAt(y: number) {
 type Kind = 'trail' | 'slope' | 'litter'
 type Patch = Point & { kind: Kind; seed: number }
 export function slopeFootprints(state: GameState) {
-  return [state.camp, state.plots.cabin.stage, state.plots.garden.stage, state.yardPropSlots.join(),
+  return [state.camp, state.fireRemoved, state.plots.cabin.stage, state.plots.garden.stage, state.yardPropSlots.join(),
     ...buildingIds.map(id => Number(state.buildings[id] > 0))].join('|')
 }
 
@@ -226,7 +226,7 @@ export class SlopeClutter {
       ctx.ellipse(point.x / mapSize * this.width, point.y / mapSize * this.height + offsetY, rx, ry, 0, 0, Math.PI * 2)
       ctx.fill()
     }
-    erase(fire, 25, 10)
+    if (!state.fireRemoved) erase(fire, 25, 10)
     if (state.camp !== 'packed') erase(tent, 88, 32, -8)
     if (dwellingPhase(cabin)) erase(plots[0], cabin === 'fortress' ? 231 : 190, cabin === 'fortress' ? 76 : 65, -9)
     if (garden === 'tilled' || garden === 'sown') erase(plots[1], 82, 34, -12)

@@ -1,24 +1,24 @@
 import './style.css'
 import { GameAudio } from './core/audio'
 import { seasonAt } from './core/calendar'
-import { cancelOrder, createLoop, order } from './core/game'
+import { cancelOrder, createLoop, order, setSpeed } from './core/game'
 import { clearAutosave, decode, load, save, saveTitle } from './core/saves'
 import { newGame, type GameState } from './core/state'
 import { dayPartHours, weatherAt } from './core/weather'
 import { Scene } from './render/scene'
-import { SpriteLibrary } from './render/sprites'
-import type { Good } from './entities/inventory'
+import { pairedSprites, SpriteLibrary } from './render/sprites'
+import type { Good, Meal } from './entities/inventory'
 import { actions, blocked, harvestYield, siteActions, sitePosition, sites, type ActionKey } from './systems/actions'
 import { gateOpen } from './systems/animals'
 import { hasInterior } from './systems/construction'
-import { activeWeaving, interiorTargetAvailable, isInteriorTarget, roomLevel } from './systems/interior'
+import { interiorTargetAvailable, isInteriorTarget, toggleLoom } from './systems/interior'
 import { away, barter, buyAnimal, departForFair, inviteMerchant, offersAt, openMarket, trade } from './systems/market'
 import { answerElder, debugElderVisit } from './systems/elder'
 import { answerEvent, previewFeast } from './systems/community'
 import { answerGuest } from './systems/visitor'
 import { succeed } from './systems/dynasty'
 import { Hud } from './ui/hud'
-import { defaultYardSlots, forest, home, isYardProp, meadow, type Point, type YardProp } from './world/map'
+import { defaultYardSlots, elderPlace, guestPlace, merchantPlace, forest, home, isYardProp, meadow, type Point, type YardProp } from './world/map'
 
 async function start(root: HTMLElement) {
   let state = newGame()
@@ -67,7 +67,7 @@ async function start(root: HTMLElement) {
     swapping = active
     selectedProp = undefined
     if (active) {
-      loop.stopMoving()
+      loop.stopMoving(state)
       hud.closePanel()
     }
     scene?.yardSwap(active)
@@ -89,7 +89,7 @@ async function start(root: HTMLElement) {
   function interior(next: boolean) {
     if (next && (!hasInterior(state.plots.cabin.stage) || away(state, 'hero'))) return
     if (swapping) swapMode(false)
-    if (next !== indoors) loop.stopMoving()
+    if (next !== indoors) loop.stopMoving(state)
     indoors = next
     scene?.interior(next)
     hud.interior(next)
@@ -110,19 +110,36 @@ async function start(root: HTMLElement) {
   }
 
   function converse(id: string) {
+    if ((id === 'elder' && scene?.residentInside('elder')) || (id === 'spouse' && scene?.residentInside('spouse'))) {
+      if (away(state,'hero')) return hud.notify('Герой у дорозі на ярмарок.')
+      interior(true)
+      if (id === 'elder') hud.showElder()
+      else hud.showSpouse()
+      return
+    }
     if (indoors) interior(false)
     hud.closePanel()
     scene?.focusObject(id)
-    if (id === 'elder') hud.showElder()
-    if (id === 'guest') hud.showGuest()
-    if (id === 'merchant') hud.showMarket('merchant')
-    if (id === 'spouse') hud.showSpouse()
+    const show = () => {
+      if (id === 'elder') hud.showElder()
+      if (id === 'guest') hud.showGuest()
+      if (id === 'merchant') hud.showMarket('merchant')
+      if (id === 'spouse') hud.showSpouse()
+    }
+    const spot = id === 'elder' ? elderPlace : id === 'guest' ? guestPlace : id === 'merchant' ? merchantPlace
+      : state.dynasty.spouse.job ? sitePosition(state, state.dynasty.spouse.job.target) : sitePosition(state, 'cabin')
+    if (away(state, 'hero')) hud.notify('Герой у дорозі на ярмарок.')
+    else loop.move(state, { x: spot.x + .8, y: spot.y + .4 }, true, show)
+    hud.updated(state)
   }
 
-  function issue(id: string, action: ActionKey) {
+  function issue(id: string, action: ActionKey, meal?: Meal) {
     let summary = ''
-    const reason = order(state, id, action, message => { summary = message })
-    if (!reason) loop.stopMoving()
+    const reason = order(state, id, action, message => { summary = message }, meal)
+    if (!reason) {
+      loop.stopMoving()
+      if (action === 'sleep') hud.closePanel()
+    }
     hud.notify(reason ?? (summary || 'Додано до черги · ' + actions[action].name))
     hud.updated(state)
   }
@@ -170,10 +187,16 @@ async function start(root: HTMLElement) {
       }
     }
     if (id === 'hero') {
-      hud.select()
+      hud.heroDetails()
       return
     }
 
+    if (indoors && (id === 'elder' || id === 'spouse')) {
+      hud.closePanel()
+      if (id === 'elder') hud.showElder()
+      else hud.showSpouse()
+      return
+    }
     if (indoors && id === 'door') {
       hud.closePanel()
       loop.moveInside(state, 'door', () => interior(false))
@@ -192,7 +215,6 @@ async function start(root: HTMLElement) {
             hud.openTarget(id)
           })
           if (!destination) hud.notify('До цього місця немає проходу.')
-          else if (!state.speed) hud.notify('Шлях обрано. Зніміть паузу, щоб підійти.')
         }
       }
       return
@@ -244,7 +266,8 @@ async function start(root: HTMLElement) {
   const hud = new Hud(root, {
     state: () => state,
     visualSeason: () => scene?.season ?? seasonAt(state.hours),
-    speed: value => { state.speed = value; changed() },
+    moving: () => loop.moving,
+    speed: value => { setSpeed(state, value); changed() },
     target, converse, locate,
     toggleGate,
     table() {
@@ -254,9 +277,7 @@ async function start(root: HTMLElement) {
       autosave()
     },
     toggleLoom() {
-      if (roomLevel(state) !== 2 || !state.furnishings.loom || activeWeaving(state) ||
-        state.hero.queue.some(job => job.action === 'weave' || job.action === 'weaveRug')) return
-      state.furnishings.loomDeployed = !state.furnishings.loomDeployed
+      if (!toggleLoom(state)) return
       if (hud.target === 'loom') hud.openTarget('furnish')
       hud.updated(state)
       autosave()
@@ -272,17 +293,17 @@ async function start(root: HTMLElement) {
     },
     trade(source, good, deal) {
       const previous = state.money
-      changed(trade(state, source, good, deal))
+      changed(trade(state, source, good, deal, text => hud.notify(text)))
       if (state.money !== previous) audio.play('coins')
     },
     barter(source, give, take, amount) {
       const previous = state.stock[give]
-      changed(barter(state, source, give, take, amount))
+      changed(barter(state, source, give, take, amount, text => hud.notify(text)))
       if (state.stock[give] < previous) audio.play('coins')
     },
     buyAnimal(action) {
       const previous = state.money
-      changed(buyAnimal(state, action))
+      changed(buyAnimal(state, action, text => hud.notify(text)))
       if (state.money !== previous) audio.play('coins')
     },
     travel(traveler) {
@@ -365,7 +386,7 @@ async function start(root: HTMLElement) {
       } catch { hud.notify('Не вдалося відкрити файл збереження. Перевірте формат і версію гри.') }
     },
     guest(reply) {
-      const message = answerGuest(state, reply)
+      const message = answerGuest(state, reply, text => hud.notify(text))
       if (!message) return
       hud.dismissGuest()
       hud.notify(message)
@@ -381,6 +402,8 @@ async function start(root: HTMLElement) {
     familyChanged: () => changed(),
     settings(settings) {
       Object.assign(state.settings, settings)
+      if (settings.freeTime !== undefined && !loop.moving && !state.hero.queue.length)
+        setSpeed(state, settings.freeTime ? state.lastSpeed : 0)
       audio.setMix(state.settings)
       changed()
     },
@@ -406,6 +429,7 @@ async function start(root: HTMLElement) {
   }
   const view = scene
   await campReady
+  await library.preload(pairedSprites)
   view.reset(state)
   view.interior(indoors)
   view.yardSwap(swapping, selectedProp)
@@ -413,7 +437,12 @@ async function start(root: HTMLElement) {
     const elapsed = skipElapsed || document.hidden ? 0 : Math.min(ticker.elapsedMS / 1000, .25)
     skipElapsed = false
     const generation = state.dynasty.generation
+    const speedBefore = state.speed
     if (hasGame && hud.effectiveSpeed) loop.advance(state, elapsed, indoors)
+    if (speedBefore && !state.speed) {
+      hud.updated(state)
+      autosave()
+    }
     if (state.dynasty.generation !== generation) {
       view.reset(state)
       audio.play('feast')

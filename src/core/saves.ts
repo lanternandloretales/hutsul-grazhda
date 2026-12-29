@@ -1,3 +1,4 @@
+import { newSkills, craftKeys } from '../entities/mastery'
 import { newGame, speeds, type GameState, type VisitPhase } from './state'
 import { goods, edibleGoods, tableFoods, newGoods, type Good } from '../entities/inventory'
 import { brides, childKinds, type BrideId } from '../entities/family'
@@ -69,8 +70,15 @@ function decodeStepFour(state: GameState, input: Record<string, unknown>) {
     farewellAt: number(elder.farewellAt), taughtChildren: number(elder.taughtChildren, 0, 1000, true),
     heirloom: flag(elder.heirloom),
   }
+  if (elder.rememberAt !== undefined) state.elder.rememberAt = number(elder.rememberAt)
   if (state.elder.home === 'deceased' || state.elder.introduced && state.elder.visit === 'intro') delete state.elder.visit
   const community = { ...state.community, ...record(input.community) }
+  if (community.wildlifeSeason !== undefined) state.community.wildlifeSeason = number(community.wildlifeSeason, 0, 1e9, true)
+  if (community.lastStoryAt !== undefined) state.community.lastStoryAt = number(community.lastStoryAt, 0, state.hours)
+  if (community.announced !== undefined) state.community.announced = list(community.announced,64).map(value => {
+    if (typeof value !== 'string' || !/^[a-zA-Z0-9-]{1,80}$/.test(value)) throw invalid()
+    return value
+  })
   state.community.mood = number(community.mood, 0, 100, true)
   state.community.previewCount = number(community.previewCount, 0, 1e9, true)
   state.community.pending = list(community.pending, 2000).map(value => {
@@ -91,6 +99,10 @@ function decodeStepFour(state: GameState, input: Record<string, unknown>) {
     merchantSeason: number(market.merchantSeason, 0, 1e9, true), merchantUntil: number(market.merchantUntil),
     harvestSeason: number(market.harvestSeason, 0, 1e9, true), harvests: number(market.harvests, 0, 1e9, true),
   }
+  if (market.demand !== undefined) {
+    state.market.demand = number(market.demand, 0, 72)
+    state.market.tradedAt = number(market.tradedAt, 0, state.hours)
+  }
   if (market.trip !== undefined) {
     const trip = record(market.trip)
     const traveler = typeof trip.traveler === 'number' ? number(trip.traveler, 0, state.family.children.length - 1, true)
@@ -103,9 +115,24 @@ function decodeStepFour(state: GameState, input: Record<string, unknown>) {
   }
 }
 
+function decodeSkills(value: unknown, previousAxeHours = 0) {
+  const skills = newSkills()
+  if (value === undefined) skills.axe = Math.floor(previousAxeHours * 8)
+  else {
+    const input = record(value)
+    for (const key of craftKeys) skills[key] = number(input[key], 0, 1e10, true)
+  }
+  return skills
+}
+
 function hand(value: unknown): Hand {
   const input = record(value)
-  const result: Hand = { health: number(input.health, 0, 100), practice: number(input.practice) }
+  const result: Hand = { skills: decodeSkills(input.skills), health: number(input.health, 0, 100), practice: number(input.practice) }
+  if (input.today !== undefined) {
+    const counts = record(input.today)
+    result.today = {}
+    for (const key of dutyKeys) if (counts[key] !== undefined) result.today[key] = number(counts[key], 0, 1000, true)
+  }
   if (input.job !== undefined) {
     const job = record(input.job)
     const action = choice(job.action, Object.keys(actions) as ActionKey[])
@@ -121,13 +148,14 @@ function hand(value: unknown): Hand {
 function decodeStepFive(state: GameState, input: Record<string, unknown>) {
   const settings = { ...state.settings, ...record(input.settings ?? {}) }
   state.settings = {
-    muted: flag(settings.muted), volume: number(settings.volume, 0, 1),
+    freeTime: flag(settings.freeTime), muted: flag(settings.muted), volume: number(settings.volume, 0, 1),
     contrast: number(settings.contrast, 0, .4), goalCollapsed: flag(settings.goalCollapsed),
     sharpness: number(settings.sharpness, 0, 1),
   }
   const dynasty = record(input.dynasty)
   const generation = number(dynasty.generation, 1, 1001, true)
   state.dynasty = {
+    skills: decodeSkills(dynasty.skills, number(dynasty.heroPractice)),
     generation, heroBornAt: number(dynasty.heroBornAt, -1e6, state.hours), heroPractice: number(dynasty.heroPractice),
     currentHeir: dynasty.currentHeir === undefined ? undefined : number(dynasty.currentHeir, 0, state.family.children.length - 1, true),
     heir: dynasty.heir === undefined ? undefined : number(dynasty.heir, 0, state.family.children.length - 1, true),
@@ -152,6 +180,7 @@ function decodeStepFive(state: GameState, input: Record<string, unknown>) {
       }
     }),
   }
+  if (typeof dynasty.report === 'string') state.dynasty.report = dynasty.report.slice(0, 1000)
   if (new Set(state.dynasty.priorities).size !== dutyKeys.length ||
     new Set(state.dynasty.workers.map(worker => worker.contract)).size !== state.dynasty.workers.length) throw invalid()
   state.chronicle = list(input.chronicle, chronicleLimit).map(value => {
@@ -164,10 +193,13 @@ function decodeStepFive(state: GameState, input: Record<string, unknown>) {
   for (const id of repairableSites) {
     if (damage[id] !== undefined) state.survival.damage[id] = number(damage[id], 1, 3, true)
   }
+  if (survival.spoiled !== undefined) state.survival.spoiled = number(survival.spoiled, 0, 1e12, true)
   const spoilage = record(survival.spoilage)
   for (const id of perishableGoods) {
     if (spoilage[id] !== undefined) state.survival.spoilage[id] = number(spoilage[id], 0, 1)
   }
+  if (survival.feedDue !== undefined) state.survival.feedDue = number(survival.feedDue)
+  state.survival.care = number(survival.care ?? 0, 0, 3, true)
   state.survival.unfed = flag(survival.unfed)
   state.survival.toolQuality = choice(survival.toolQuality, [0, 1, 2, 3] as const)
   state.survival.toolWear = number(survival.toolWear, 0, 24, true)
@@ -215,10 +247,12 @@ export function decode(json: string): GameState {
   const state = newGame()
   state.hours = number(input.hours)
   state.speed = choice(input.speed ?? 1, speeds)
+  state.lastSpeed = choice(input.lastSpeed ?? (state.speed || 1), [1, 2, 4] as const)
+  state.fireRemoved = flag(input.fireRemoved ?? false)
   state.honor = number(input.honor, -100, 1e9, true)
   state.money = number(input.money, 0, 1e9)
   if (!Number.isInteger(state.money * 4)) throw invalid()
-  state.fireHours = number(input.fireHours)
+  state.fireHours = state.fireRemoved ? 0 : number(input.fireHours)
   state.torchHours = number(input.torchHours ?? 0, 0, 3)
   const stock = record(input.stock)
   for (const good of Object.keys(goods) as Good[]) {
@@ -271,6 +305,10 @@ export function decode(json: string): GameState {
     const target = choice(job.target, Object.keys(sites).filter(id => id !== 'guest'))
     if (!separated && action === 'chop' && target.startsWith('tree-') && groveIndices.includes(Number(target.slice(5)))) action = 'chopGrove'
     const order: Order = { action, target, automatic: job.automatic, progress: number(job.progress, 0, actions[action].hours) }
+    if (target === 'fire' && action === 'bake') {
+      order.action = 'cookKulesha'
+      order.progress *= actions.cookKulesha.hours / actions.bake.hours
+    }
     if (action === 'eat') order.meal = job.meal === undefined ? food(state, target)
       : choice(job.meal, target === 'table' ? tableFoods : edibleGoods)
     if (action === 'sleep' && job.sleepStart) {

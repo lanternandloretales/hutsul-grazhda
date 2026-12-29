@@ -1,3 +1,4 @@
+import { newSkills, type Skills } from './mastery'
 import type { ActionKey } from '../systems/actions'
 import type { Good } from './inventory'
 
@@ -20,15 +21,16 @@ export const traits = {
 export type Trait = keyof typeof traits
 export const traitKeys = Object.keys(traits) as Trait[]
 export const traitPair = (seed: number) => [traitKeys[seed % 4], traitKeys[(seed + 1 + Math.floor(seed / 4) % 3) % 4]]
-export const rank = (practice: number) => practice >= 45 ? 'Ґазда' : practice >= 12 ? 'Майстер' : 'Учень'
 export const rankPace = (practice: number) => practice >= 45 ? 1.3 : practice >= 12 ? 1.15 : 1
 
 export interface Hand {
+  today?: Partial<Record<Duty, number>>
+  skills: Skills
   practice: number
   health: number
   job?: { duty: Duty; target: string; action: ActionKey; progress: number }
 }
-export const newHand = (): Hand => ({ practice: 0, health: 100 })
+export const newHand = (): Hand => ({ skills: newSkills(), practice: 0, health: 100 })
 
 export interface Descendant {
   generation: number
@@ -41,9 +43,9 @@ export const newDescendant = (generation: number): Descendant => ({ generation, 
 export const wageGoods = ['bread', 'flour', 'potato', 'cheese', 'wood', 'wool', 'lizhnyk'] as const satisfies readonly Good[]
 export type WageGood = typeof wageGoods[number]
 export const contracts = {
-  seasonal: { title: 'Сезонний наймит', pay: 3, days: 14, name: 'Семен', duties: ['garden', 'gathering'] },
-  servant: { title: 'Постійна наймичка', pay: 5, days: 0, name: 'Катерина', duties: ['cooking', 'textiles', 'garden', 'gathering'] },
-  shepherd: { title: 'Вівчар / ватаг', pay: 4, days: 0, name: 'Василь', duties: ['animals', 'gathering'] },
+  seasonal: { title: 'Сезонний наймит', pay: 4, days: 14, name: 'Семен', duties: ['garden', 'gathering'] },
+  servant: { title: 'Постійна наймичка', pay: 6, days: 0, name: 'Катерина', duties: ['cooking', 'textiles', 'garden', 'gathering'] },
+  shepherd: { title: 'Вівчар / ватаг', pay: 5, days: 0, name: 'Василь', duties: ['animals', 'gathering'] },
 } as const satisfies Record<string, { title: string; pay: number; days: number; name: string; duties: readonly Duty[] }>
 export type Contract = keyof typeof contracts
 export const contractKeys = Object.keys(contracts) as Contract[]
@@ -56,8 +58,10 @@ export interface Worker {
 }
 
 export interface Dynasty {
+  report?: string
   generation: number
   heroBornAt: number
+  skills: Skills
   heroPractice: number
   currentHeir?: number
   heir?: number
@@ -68,6 +72,6 @@ export interface Dynasty {
   workers: Worker[]
 }
 export const newDynasty = (): Dynasty => ({
-  generation: 1, heroBornAt: -27 * yearHours, heroPractice: 0,
+  skills: newSkills(), generation: 1, heroBornAt: -27 * yearHours, heroPractice: 0,
   spouse: newHand(), priorities: [...dutyKeys], children: [], workers: [],
 })

@@ -8,15 +8,14 @@ import { itemArt } from './itemArt'
 import type { SpriteKey } from './assetPaths'
 import type { SpriteLibrary } from './sprites'
 import { heroAsset, elderAsset, spouseAsset } from './variants'
-import { seasonAt } from '../core/calendar'
-import { elderLodges } from '../systems/elder'
+import { presence } from './presence'
 import { away } from '../systems/market'
 
 import { doorSlot, furnishings, type Slot } from '../world/room'
 import { nativeFacing } from './geometry'
 
 const clickable: InteriorTarget[] = ['stove', 'bed', 'table', 'chest', 'wheel', 'loom']
-const roomTargets = [...clickable, 'elder' as const]
+const roomTargets = [...clickable, 'elder' as const, 'spouse' as const]
 const floorDepth = (baseY: number) => 10 + baseY
 const crafted = {
   craftTable: 'table_lvl1_empty', upgradeTable: 'table_lvl2_empty', upgradeBed: 'bed_lvl2',
@@ -35,12 +34,12 @@ export class InteriorView {
 
   constructor(private readonly library: SpriteLibrary) {}
 
-  render(state: GameState, width: number, height: number, target: string | undefined, festive: boolean, dt: number, moving: boolean) {
+  render(state: GameState, width: number, height: number, target: string | undefined, festive: boolean, dt: number, moving: boolean, people = presence(state)) {
     const job = state.hero.queue[0]
     if (job && isFurnishingAction(job.action)) this.library.get(crafted[job.action], true)
     const compact = width <= 900 || height <= 520
-    const top = width <= 720 ? 104 : compact ? 58 : 82
-    const bottom = width <= 520 ? 134 : compact ? 74 : 122
+    const top = width <= 829 ? 104 : compact ? 58 : width >= 1600 ? 92 : 82
+    const bottom = width <= 520 ? 134 : compact ? 74 : width >= 1600 ? 142 : 122
     const available = Math.max(100, height - top - bottom)
     const usableWidth = width >= 700 && target ? width - 346 : width
     const shell: Slot = roomLevel(state) === 1 ? [410, 444, 547, 416] : [410, 446, 584, 425]
@@ -55,7 +54,7 @@ export class InteriorView {
     this.piece('pokut', 'pokut', furnishings.pokut, 2, !!owned.pokut)
     this.piece('zherdka', 'zherdka', state.houseLevel === 1 ? furnishings.zherdka : [272, 235, 43, 37], 2, !!owned.zherdka)
     this.piece('provisions', 'hanging_provisions', state.houseLevel === 1 ? furnishings.provisions : [364, 191, 39, 33], 2,
-      state.stock.driedApples > 0 || state.stock.mushrooms > 0 || state.stock.potato > 0 || state.stock.herbs > 0)
+      state.stock.smokedMeat > 0 || state.stock.driedApples > 0 || state.stock.mushrooms > 0 || state.stock.potato > 0 || state.stock.herbs > 0)
     this.piece('gear', 'hutsul_gear_rack', furnishings.gear, 2, hasGear(state))
     this.piece('mysnyk', owned.mysnyk === 2 ? 'mysnyk_lvl2' : 'mysnyk_lvl1', furnishings.mysnyk, 2, !!owned.mysnyk)
     this.floorPiece('bed', `bed_lvl${owned.bed}`)
@@ -72,7 +71,8 @@ export class InteriorView {
       const position = spread.indexOf(food)
       const offset = (position - (spread.length - 1) / 2) * 13
       const surface = tableY - (table?.height ?? 0) * .63
-      this.piece(`food-${index}`, itemArt[food], [tableX + offset, surface + offset * .37, 18, 18], floorDepth(tableY) + .1,
+      const icon = itemArt[food]
+      if (icon) this.piece(`food-${index}`, icon, [tableX + offset, surface + offset * .37, 18, 18], floorDepth(tableY) + .1,
         !!table?.visible && state.tableSet && position >= 0)
     }
 
@@ -83,16 +83,17 @@ export class InteriorView {
     this.display.y += (feet.y - this.display.y) * blend
     this.stride = moving ? this.stride + dt * 12 : 0
     const { x, y } = this.display
-    const key = heroAsset(state, 'full', festive)
+    const key = heroAsset(state, 'full', festive, people.season)
     this.piece('hero', key, [x, y - 2 * Math.abs(Math.sin(this.stride)), 34, 79], floorDepth(y), !away(state, 'hero'))
     const hero = this.pieces.get('hero')
     if (hero) hero.scale.x = Math.abs(hero.scale.x) * state.room.facing * (nativeFacing[key as keyof typeof nativeFacing] ?? 1)
-    this.piece('spouse', spouseAsset(state, 'full', festive), [570, 269, 32, 72], floorDepth(269), !!state.family.spouse && !away(state, 'spouse'))
-    this.piece('elder', elderAsset(seasonAt(state.hours), 'idle'), [368, 250, 34, 72], floorDepth(250), elderLodges(state))
-    const sleepOnStove = state.stoveHours > 0
-    this.piece('cat', 'cat_sleep', sleepOnStove ? [466, 149, 28, 18] : [367, 337, 29, 19],
-      floorDepth(sleepOnStove ? furnishings.stove[1] + .2 : 337),
-      catActivity(state) === 'cat_sleep')
+    const task = state.dynasty.spouse.job?.target
+    const [sx, sy] = task === 'loom' ? [356, 267] : task === 'wheel' ? [480, 292] : task === 'stove' ? [427, 238]
+      : people.sheltered ? [491, 255] : [451, 299]
+    this.piece('spouse', spouseAsset(state, 'full', festive, people.season), [sx, sy, 34, 75], floorDepth(sy), people.spouse === 'room')
+    this.piece('elder', elderAsset(people.season, 'idle'), [393, 235, 34, 72], floorDepth(235), people.elderInside)
+    this.piece('cat', 'cat_sleep', [458, 252, 31, 20], floorDepth(252),
+      catActivity(state, people.hour, people.season === 'Зима') === 'cat_sleep')
   }
 
   local(point: Point) {
@@ -102,8 +103,8 @@ export class InteriorView {
   pick(point: Point) {
     const { x, y } = this.local(point)
     const [doorX, doorY, width, height] = doorSlot
-    if (Math.abs(x - doorX) < width / 2 && y < doorY && y > doorY - height) return 'door'
     const radius = 22 / this.root.scale.x
+    if (Math.abs(x - doorX) < Math.max(radius,width / 2) && Math.abs(y - doorY + height / 2) < Math.max(radius,height / 2)) return 'door'
     const visible = roomTargets.flatMap(id => {
       const piece = this.pieces.get(id)
       return piece?.visible ? [{ id, piece }] : []
@@ -132,7 +133,7 @@ export class InteriorView {
     let sprite = this.pieces.get(id)
     if (!sprite && !visible) return
     if (!sprite) {
-      sprite = new Sprite()
+      sprite = new Sprite({ visible: false })
       sprite.anchor.set(.5, 1)
       this.pieces.set(id, sprite)
       this.root.addChild(sprite)
@@ -142,7 +143,8 @@ export class InteriorView {
       if (sprite.texture !== texture) sprite.texture = texture
       sprite.scale.set(Math.min(width / texture.width, height / texture.height))
     }
-    sprite.visible = !!texture
+    // Keep the previous frame during an offline cache miss.
+    sprite.visible = visible && (!!texture || sprite.visible)
     sprite.position.set(x, y)
     sprite.zIndex = depth
   }

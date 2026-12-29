@@ -9,6 +9,9 @@ function spriteTexture(canvas: HTMLCanvasElement, bounds: AlphaBounds): SpriteTe
   return Object.assign(new Texture({ source }), { bounds })
 }
 
+export const pairedSprites = (Object.keys(spritePaths) as SpriteKey[]).filter(key =>
+  /^(stove_lvl|chest_lvl|fence_gate|gate_fence|loom_|drovitnia|haystack|garden_|apple_tree)/.test(key))
+
 const maxParallelLoads = 4
 
 export class SpriteLibrary {

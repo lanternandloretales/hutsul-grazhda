@@ -20,12 +20,17 @@ export interface GameState {
   camp: 'tent' | 'kurenFrame' | 'kuren' | 'packed'
   pausedWork: Pick<Order, 'target' | 'action' | 'progress'>[]
   room: { position: Point; facing: number }
-  settings: { muted: boolean; volume: number; contrast: number; sharpness: number; goalCollapsed: boolean }
+  lastSpeed: Exclude<Speed, 0>
+  fireRemoved: boolean
+  settings: { freeTime: boolean; muted: boolean; volume: number; contrast: number; sharpness: number; goalCollapsed: boolean }
   dynasty: Dynasty
   chronicle: ChronicleEntry[]
   survival: {
     damage: Partial<Record<BuildingId | 'cabin', number>>
+    spoiled?: number
     spoilage: Partial<Record<keyof Inventory, number>>
+    feedDue?: number
+    care: number
     unfed: boolean
     toolQuality: 0 | 1 | 2 | 3
     toolWear: number
@@ -71,13 +76,15 @@ export function newGame(name?: string, preferred: FamilyNames = { spouse: '', da
     camp: 'tent',
     pausedWork: [],
     room: { position: { x: 538, y: 252 }, facing: -1 },
-    settings: { muted: false, volume: .55, contrast: .18, sharpness: .65, goalCollapsed: false },
+    lastSpeed: 1,
+    fireRemoved: false,
+    settings: { freeTime: false, muted: false, volume: .55, contrast: .18, sharpness: .65, goalCollapsed: false },
     dynasty: newDynasty(),
     chronicle: [{ at: 8, text: `${hero.name} оселився біля потічка. Тут почалася історія роду.` }],
-    survival: { damage: {}, spoilage: {}, unfed: false, toolQuality: 1, toolWear: 0, forgeHours: 0, smokeHours: 0 },
+    survival: { damage: {}, spoilage: {}, care: 0, unfed: false, toolQuality: 1, toolWear: 0, forgeHours: 0, smokeHours: 0 },
     hours: 8,
     speed: 1,
-    money: 78,
+    money: 24,
     honor: 0,
     stock: { ...startingGoods },
     hero,

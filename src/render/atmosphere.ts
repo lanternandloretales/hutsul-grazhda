@@ -5,9 +5,9 @@ import { generator } from './terrain'
 
 type Light = readonly [hour: number, color: number, night: number, lamp: number]
 const lights: readonly Light[] = [
-  [0, 0x293c77, 1, 1], [4.5, 0x324481, .95, 1], [7, 0xf3d3a0, .12, .24],
+  [0, 0x526ca4, 1, 1], [4.5, 0x586fa7, .95, 1], [7, 0xf3d3a0, .12, .24],
   [9.5, 0xfffaed, 0, .07], [16.5, 0xfffaed, 0, .07], [19, 0xe7a465, .22, .66],
-  [21.5, 0x354885, .90, 1], [24, 0x293c77, 1, 1],
+  [21.5, 0x5a72a9, .90, 1], [24, 0x526ca4, 1, 1],
 ]
 const weatherLight: Record<Weather, number> = { clear: 0xffffff, wind: 0xf6f5ff, rain: 0x9fb5d2, snow: 0xc2d1ec, fog: 0xb8c5c4 }
 
@@ -120,7 +120,7 @@ export class Atmosphere {
     this.sky.tint = mixColor(color, nextColor, progress)
     this.weather.tint = weatherLight[weather]
     this.weather.visible = weather !== 'clear'
-    this.vignette.alpha = .12 + (night + (nextNight - night) * progress) * .78
+    this.vignette.alpha = .12 + (night + (nextNight - night) * progress) * .55
     if (this.size.width !== width || this.size.height !== height) {
       this.size = { width, height }
       this.lightMap.resize(Math.ceil(width / 2) * 2, Math.ceil(height / 2) * 2)

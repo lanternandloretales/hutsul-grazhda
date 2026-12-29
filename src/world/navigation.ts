@@ -47,7 +47,7 @@ export function walkPath(state: GameState, destination: Point, painted: boolean)
   const reserve = (center: Point, width: number, depth: number) => {
     footprints.push(point => ((point.x - center.x) / width) ** 2 + ((point.y - center.y) / depth) ** 2 >= 1)
   }
-  reserve(fire, .75, .64)
+  if (!state.fireRemoved) reserve(fire, .75, .64)
   const cabin = state.plots.cabin.stage
   if (state.camp !== 'packed') reserve(tent, 1.45, 1.1)
   if (dwellingPhase(cabin)) reserve(plots[0], cabin === 'fortress' ? 3.6 : 2.95, 1.9)

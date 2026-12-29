@@ -18,7 +18,7 @@ import { birth, choosePath, hire, requestDuty, succeed } from '../src/systems/dy
 import { answerElder, elderApproach, elderCard, elderPresent, updateElder } from '../src/systems/elder'
 import { barter, departForFair, openMarket, trade } from '../src/systems/market'
 import { answerGuest } from '../src/systems/visitor'
-import { buildingIds, elderPlace, fire, guestPlace, heroStart, mapSize, merchantPlace } from '../src/world/map'
+import { buildingIds, elderPlace, fire, guestPlace, heroStart, mapSize, merchantPlace, tent } from '../src/world/map'
 
 const notify = () => {}
 const restore = (s: unknown) => decode(JSON.stringify(s))
@@ -60,11 +60,14 @@ describe('painted slope', () => {
     }
   })
 
-  it('places all visiting characters in the yard by the fire', () => {
+  it('keeps the fire beside the tent and visitors clear of the hearth', () => {
+    const campDistance = Math.hypot(2720 * (fire.x - tent.x), 1530 * (fire.y - tent.y)) / mapSize
+    expect(campDistance).toBeGreaterThanOrEqual(90)
+    expect(campDistance).toBeLessThanOrEqual(120)
     for (const p of [guestPlace, elderPlace, merchantPlace]) {
       const distance = Math.hypot(2720 * (fire.x - p.x), 1530 * (fire.y - p.y)) / mapSize
       expect(distance).toBeGreaterThanOrEqual(90)
-      expect(distance).toBeLessThanOrEqual(130)
+      expect(distance).toBeLessThanOrEqual(420)
     }
   })
 })
@@ -185,6 +188,8 @@ describe('homestead', () => {
     run('chopping', 'buildChopping')
     run('fire', 'fuel')
     run('tent', 'sleep')
+    expect(s.speed).toBe(0)
+    s.speed = 1
     loop.advance(s, 900 - (s.hours - 8) * 12.5)
     expect(s.hours).toBeCloseTo(80, 1)
     expect(s.guest.phase).toBe('waiting')

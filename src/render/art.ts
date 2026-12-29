@@ -108,8 +108,12 @@ export function plotArt(g: Graphics, stage: PlotStage, ripe: boolean) {
     return
   }
   if (stage === 'empty') {
-    g.poly(base.flat()).fill({ color: 0xb4a574, alpha: .45 }).stroke({ color: 0xe3cf92, width: 1.5, alpha: .85 })
-    for (const [x, y] of base) line(g, 0x8c6440, 2, [x, y], [x, y - 9])
+    shadow(g, 40, 13)
+    for (const x of [-30, 29]) {
+      line(g, 0x694326, 4, [x, 0], [x, -16])
+      line(g, 0xe2b777, 2, [x - 1, -2], [x - 1, -16])
+    }
+    line(g, 0xdabc8b, 1.5, [-30, -12], [0, -8], [29, -12])
     return
   }
   if (stage === 'tilled' || stage === 'sown') {

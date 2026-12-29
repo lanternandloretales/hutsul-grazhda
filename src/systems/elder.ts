@@ -23,6 +23,7 @@ export interface ElderState {
   staysUntil: number
   adviceUntil: number
   farewellAt: number
+  rememberAt?: number
   taughtChildren: number
   heirloom: boolean
 }
@@ -65,7 +66,21 @@ export function updateElder(state: GameState, notify: (message: string) => void)
   const elder = state.elder
   if (elder.home === 'winter' && state.hours >= elder.staysUntil) {
     elder.home = 'distance'
+    writeChronicle(state, 'Коли скресла крига, Старий подякував за теплу зиму й рушив до своєї хати.')
     notify('Дід повернувся до своєї хати. Навідуватиметься до вас.')
+  }
+  if (elder.rememberAt && state.hours >= elder.rememberAt) {
+    delete elder.rememberAt
+    if (elder.home === 'resident' || elder.home === 'winter') {
+      state.stock.herbs += 3
+      writeChronicle(state, 'За ці місяці Старий висушив три в’язки зілля. Тепер над піччю пахне чебрецем.')
+    } else if (elder.home === 'distance') {
+      state.honor++
+      writeChronicle(state, 'На сході громади Старий згадав, як ми носили йому гостинці. Сусіди схвально закивали.')
+    } else if (elder.home === 'declined') {
+      changeMood(state, -2)
+      writeChronicle(state, 'За вечерею згадали, як Старий пішов від нашого порога. За столом надовго стихли голоси.')
+    }
   }
   if (elderLodges(state)) {
     const taught = state.family.children.filter(child => state.hours - child.bornAt >= 2 * 365 * 24).length
@@ -88,10 +103,7 @@ export function updateElder(state: GameState, notify: (message: string) => void)
   if (elder.visit && ['rain', 'cold', 'help'].includes(elder.visit) && elder.visit !== availableElderVisit(state)) delete elder.visit
   if (!elder.visit) {
     const visit = availableElderVisit(state)
-    if (visit) {
-      elder.visit = visit
-      if (visit !== 'intro') notify('Дід біля вогнища. Торкніться його, щоб поговорити.')
-    }
+    if (visit) elder.visit = visit
   }
 }
 
@@ -134,7 +146,7 @@ export function elderCard(state: GameState, compromise = false): { text: string;
       ] }
   }
   if (state.hours < state.elder.adviceUntil) return {
-    text: '«Торкнися смереки й обери „Рубати“. З двох колод постав каркас куреня на місці намету, а на покрівлю відклади дві одиниці дров. Лишиться колода — постав її для рубання. На ній і наколеш дров. Води набери біля кладки праворуч. Звариш на вогні банош із двох мірок борошна та відра води».',
+    text: '«Торкнися смереки й обери „Рубати“. З двох колод постав каркас куреня на місці намету, а на покрівлю відклади дві одиниці дров. Лишиться колода — постав її для рубання. На ній і наколеш дров. Води набери біля кладки праворуч. Звариш на вогні кулешу із двох мірок борошна та відра води. З молоком чи бринзою вийде банош».',
     choices: [],
   }
   return { text: home === 'winter' ? '«Дякую, що дав місце біля печі. Як стежки відтануть, піду до своєї хати».'
@@ -168,6 +180,7 @@ export function answerElder(state: GameState, id: string) {
       break
     case 'request':
       elder.decisionYear = settlementYear(state.hours)
+      elder.rememberAt = state.hours + 90 * 24
       switch (id) {
         case 'accept':
           elder.home = 'resident'
@@ -204,7 +217,14 @@ export function answerElder(state: GameState, id: string) {
     intro: 'Знайомство з Дідом', rain: 'Дідова порада перед зливою', cold: 'Дідова порада перед зимою',
     help: 'Дідова допомога', endorse: 'Дід поручився перед громадою', request: 'Дід попросив прихистку',
   }
-  writeChronicle(state, `${titles[visit]} · ${option.label}.`)
+  const memory: Record<string,string> = {
+    accept: 'Ми посунули лаву до печі. Віднині Старий житиме з нами під одним дахом.',
+    winter: 'До весняної відлиги місце біля нашої печі належить Старому.',
+    distance: 'Стежкою до Старого понесли гостинець. Він обіцяв навідатися через рік.',
+    decline: 'Старий подався своєю стежкою. Двері за ним довго не зачиняли.',
+  }
+  state.community.lastStoryAt = state.hours
+  writeChronicle(state, memory[id] ?? titles[visit] + '.')
   delete elder.visit
   return true
 }

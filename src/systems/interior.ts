@@ -10,7 +10,7 @@ export const houseActions = {
   stoveTileBand: { name: 'Обкласти піч пояском кахлів', hours: 3, price: 12, cost: { water: 1, tiles: 2 } },
   stoveFullTile: { name: 'Обкласти піч косівськими кахлями', hours: 4, price: 24, cost: { water: 2, tiles: 4 } },
   lightStove: { name: 'Розпалити піч', hours: .25 },
-  bake: { name: 'Приготувати хліб і банош', hours: 1, cost: { flour: 2, water: 1 } },
+  bake: { name: 'Спекти домашній хліб', hours: 1, cost: { flour: 2, water: 1 } },
   spin: { name: 'Напрясти вовни для ткання', hours: 1, cost: { wool: 1 } },
   weave: { name: 'Виткати ліжник', hours: 2, cost: { yarn: 2, linen: 1 } },
 } as const
@@ -87,6 +87,13 @@ export function isInteriorTarget(id: string): id is InteriorTarget {
 
 export function roomLevel(state: GameState) {
   return state.houseLevel
+}
+
+export function toggleLoom(state: GameState) {
+  if (roomLevel(state) !== 2 || !state.furnishings.loom || activeWeaving(state) ||
+    state.hero.queue.some(job => job.action === 'weave' || job.action === 'weaveRug')) return false
+  state.furnishings.loomDeployed = !state.furnishings.loomDeployed
+  return true
 }
 
 export function loomReady(state: GameState) {

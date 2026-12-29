@@ -2,7 +2,7 @@ import { seasonAt } from '../core/calendar'
 import { writeChronicle } from '../core/chronicle'
 import type { GameState } from '../core/state'
 import { weatherAt } from '../core/weather'
-import { goods, type Good } from '../entities/inventory'
+import { type Good } from '../entities/inventory'
 import { buildingIds } from '../world/map'
 import { livestockActions, livestockOffers } from './animals'
 import { buildings, hasInterior } from './construction'
@@ -12,7 +12,7 @@ export const toolRates = [.75, 1, 1.22, 1.42] as const
 export const repairableSites = ['cabin', ...buildingIds] as const
 export type RepairSite = typeof repairableSites[number]
 export const damageAt = (state: GameState, target: string) => state.survival.damage[target as RepairSite] ?? 0
-export const perishables = { milk: 30, meat: 32, berries: 46, vegetables: 72, apples: 95, potato: 208 } as const satisfies Partial<Record<Good, number>>
+export const perishables = { eggs: 144, budz: 72, mushrooms: 60, kulesha: 36, banosh: 30, bread: 168, milk: 30, meat: 32, berries: 46, vegetables: 72, apples: 95, potato: 144 } as const satisfies Partial<Record<Good, number>>
 export const perishableGoods = Object.keys(perishables) as (keyof typeof perishables)[]
 export const storageProtection = (state: GameState) =>
   state.buildings.cellar === 2 && !damageAt(state, 'cellar') ? 3.2
@@ -21,19 +21,22 @@ export const grazingStock = (state: GameState) => livestockActions.filter(id =>
   livestockOffers[id].site === 'stable' && state.livestock[id] !== undefined).length
 export const hayPerDay = (state: GameState) => Math.ceil(grazingStock(state) / 2)
 
+export function heatingHours(state: GameState) {
+  return hasInterior(state.plots.cabin.stage)
+    ? state.stoveHours + state.stock.wood * (9 + state.stoveLevel)
+    : state.fireHours + state.stock.wood * 8
+}
+
 export function winterWarnings(state: GameState, reserve = false) {
   const warnings: string[] = []
   if (seasonAt(state.hours) !== 'Зима' && !reserve) return warnings
-  const fuel = state.stock.wood * 8
-  const heat = hasInterior(state.plots.cabin.stage) ? state.stoveHours : state.fireHours
-  if (fuel + heat < 12) warnings.push('Бракує дров на опалення')
+  if (heatingHours(state) < 12) warnings.push('Бракує дров на опалення')
   if (state.stock.hay < hayPerDay(state)) warnings.push('Бракує сіна для худоби')
   else if (state.survival.unfed && grazingStock(state)) warnings.push('Худоба голодна · дайте сіно в стозі')
   return warnings
 }
 
-function spoil(state: GameState, summer: boolean, winter: boolean, notify: (message: string) => void) {
-  const spoiled = []
+function spoil(state: GameState, summer: boolean, winter: boolean) {
   const speed = (summer ? 1.8 : winter ? .55 : 1) / storageProtection(state)
   for (const item of perishableGoods) {
     const count = state.stock[item]
@@ -41,9 +44,8 @@ function spoil(state: GameState, summer: boolean, winter: boolean, notify: (mess
     const lost = Math.min(count, Math.floor(total))
     state.stock[item] -= lost
     state.survival.spoilage[item] = state.stock[item] ? total - lost : 0
-    if (lost) spoiled.push(`${goods[item]} × ${lost}`)
+    if (lost) state.survival.spoiled = (state.survival.spoiled ?? 0) + lost
   }
-  if (spoiled.length) notify(`Зіпсувалися припаси · ${spoiled.join(', ')}.`)
 }
 
 function weatherDamage(state: GameState, hour: number, notify: (message: string) => void) {
@@ -72,10 +74,15 @@ function weatherDamage(state: GameState, hour: number, notify: (message: string)
 export function updateSurvival(state: GameState, hour: number, notify: (message: string) => void) {
   const season = seasonAt(state.hours)
   const winter = season === 'Зима'
-  spoil(state, season === 'Літо', winter, notify)
+  spoil(state, season === 'Літо', winter)
+  if (hour === 19 && state.survival.spoiled) {
+    notify('За добу зіпсовано припасів · ' + state.survival.spoiled + ' од.')
+    delete state.survival.spoiled
+  }
   weatherDamage(state, hour, notify)
   if (!winter) {
     state.survival.unfed = false
+    delete state.survival.feedDue
     return
   }
   const indoors = hasInterior(state.plots.cabin.stage)
@@ -87,10 +94,20 @@ export function updateSurvival(state: GameState, hour: number, notify: (message:
       if (indoors) state[heat] += state.stoveLevel - 1
     }
   }
+  // Experienced care gives a short grace period to replenish an empty manger.
+  if (state.survival.feedDue && state.hours >= state.survival.feedDue) {
+    delete state.survival.feedDue
+    state.survival.unfed = state.stock.hay < hayPerDay(state)
+    if (!state.survival.unfed) state.stock.hay -= hayPerDay(state)
+  }
   if (hour === 6) {
     const hay = hayPerDay(state)
-    state.survival.unfed = state.stock.hay < hay
-    state.stock.hay = Math.max(0, state.stock.hay - hay)
+    if (state.stock.hay < hay && state.survival.care > 0) {
+      state.survival.feedDue = state.hours + state.survival.care * 2
+    } else {
+      state.survival.unfed = state.stock.hay < hay
+      if (!state.survival.unfed) state.stock.hay -= hay
+    }
     const warnings = winterWarnings(state)
     if (warnings.length) notify(warnings.join(' · '))
   }

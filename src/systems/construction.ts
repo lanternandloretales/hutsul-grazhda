@@ -185,5 +185,5 @@ export function buildMenu(state: GameState) {
 
 export const gateOpenSprites = ['fence_gate_lvl1_open', 'fence_gate_lvl2_open', 'gate_fence_open'] as const
 export const fenceSprites = ['fence_segment_lvl1', 'fence_segment_lvl2', 'fence_segment_lvl3'] as const
-export const hayCapacity = 12
+export const hayCapacity = 108
 export const woodshedThreshold = 4

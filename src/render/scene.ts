@@ -1,11 +1,11 @@
-import { Application, Container, Graphics, Sprite, type Texture, type WebGLRenderer } from 'pixi.js'
+import { Application, Container, Graphics, Sprite, Texture, CanvasSource, type WebGLRenderer } from 'pixi.js'
 import { porciniSeasonAt, seasonAt, type Season } from '../core/calendar'
 import type { GameState } from '../core/state'
 import { dayPartHours, weatherAt, type AtmospherePreview } from '../core/weather'
 import type { Order } from '../entities/person'
 import { boulderId, bushId, mushroomId, sitePosition, treeId } from '../systems/actions'
 import { animalViews, gateOpen, visibleAnimals } from '../systems/animals'
-import { buildings, dwelling, dwellingPhase, fenceSprites, gateOpenSprites, camps, hayCapacity, woodshedThreshold } from '../systems/construction'
+import { buildings, construction, dwelling, dwellingPhase, fenceSprites, gateOpenSprites, camps, hayCapacity, woodshedThreshold } from '../systems/construction'
 import { elderApproach, elderLodges, elderPresent } from '../systems/elder'
 import { away, openMarket } from '../systems/market'
 import { damageAt } from '../systems/survival'
@@ -18,13 +18,31 @@ import type { SpriteKey } from './assetPaths'
 import { checkSlopeSize, generator, loadSlope, makeTerrain, SeasonalSlope, zoneLabels } from './terrain'
 import { SlopeTexture } from './slopeTexture'
 import { SlopeClutter, SlopeWater, slopeFootprints } from './slopeClutter'
+import { presence, type Presence } from './presence'
 import { InteriorView } from './interior'
 import { Atmosphere } from './atmosphere'
-import { appleAsset, elderAsset, heroAsset, isFestive, seasonalTreeAssets, spouseAsset, treeAsset, usesWorkSprite } from './variants'
+import { appleAsset, elderAsset, heroAsset, seasonalTreeAssets, spouseAsset, treeAsset, usesWorkSprite } from './variants'
 
 type Draw = (g: Graphics) => void
 type WorkMotion = { toward: number; lean: number; push: number }
 const emptyArt: Draw = () => undefined
+const masks = new WeakMap<SpriteTexture, Texture>()
+function silhouette(image: SpriteTexture) {
+  const cached = masks.get(image)
+  if (cached) return cached
+  const canvas = document.createElement('canvas')
+  canvas.width = image.width
+  canvas.height = image.height
+  const ctx = canvas.getContext('2d')!
+  ctx.drawImage(image.source.resource as HTMLCanvasElement, 0, 0)
+  ctx.globalCompositeOperation = 'source-in'
+  ctx.fillStyle = '#fff'
+  ctx.fillRect(0, 0, image.width, image.height)
+  const texture = new Texture({ source: new CanvasSource({ resource: canvas, autoGenerateMipmaps: true }) })
+  masks.set(image, texture)
+  return texture
+}
+
 const clearPlot: Draw = g => plotArt(g, 'empty', false)
 const fireScale = .6
 const yardHeight: Partial<Record<YardProp, number>> = { shrine: 68, cart: 56, chopping: 23, barrel: 32, bench: 25, mill: 28 }
@@ -40,7 +58,33 @@ class ObjectView {
   private art = new Graphics()
   private contact = new Graphics()
   private sprite = new Sprite()
+  private halo?: Sprite[]
+  glow(active: boolean, zoom: number) {
+    if (active && this.image && !this.halo) {
+      this.halo = Array.from({ length: 12 }, () => this.offset.addChildAt(new Sprite(), 0))
+    }
+    this.halo?.forEach((copy, i) => {
+      copy.visible = active && !!this.image
+      if (!copy.visible) return
+      copy.texture = silhouette(this.image!)
+      copy.anchor.copyFrom(this.sprite.anchor)
+      copy.scale.copyFrom(this.sprite.scale)
+      copy.tint = 0xf2d399
+      copy.alpha = .42
+      const angle = Math.PI * i / 6
+      const radius = (i % 2 ? 3 : 1.6) / (zoom * this.worldScale)
+      copy.position.set(Math.cos(angle) * radius, Math.sin(angle) * radius)
+    })
+  }
+  private outgoing?: Sprite
   private previous = ''
+
+  blend(dt: number) {
+    if (!this.outgoing?.visible) return
+    this.outgoing.alpha = Math.max(0, this.outgoing.alpha - dt / .38)
+    this.sprite.alpha = 1 - this.outgoing.alpha
+    if (!this.outgoing.alpha) this.outgoing.visible = false
+  }
   private image?: SpriteTexture
   private anchorY = 0
   direction = 0
@@ -86,6 +130,19 @@ class ObjectView {
 
   draw(key: string, draw: Draw, image?: SpriteTexture, tint = 0xffffff) {
     if (key === this.previous && image === this.image && tint === this.tint) return
+    if (this.image && image && key !== this.previous && ['woodshed','haystack','garden','orchard'].includes(this.id)) {
+      const old = this.outgoing ??= this.offset.addChild(new Sprite())
+      old.texture = this.sprite.texture
+      old.anchor.copyFrom(this.sprite.anchor)
+      old.scale.copyFrom(this.sprite.scale)
+      old.tint = this.sprite.tint
+      old.visible = true
+      old.alpha = 1
+      this.sprite.alpha = 0
+    } else if (!image) {
+      if (this.outgoing) this.outgoing.visible = false
+      this.sprite.alpha = 1
+    }
     this.previous = key
     this.image = image
     this.tint = tint
@@ -142,9 +199,28 @@ export class Scene {
   private displaySpouse?: Point
   private workJob?: Order
   private workTime = 0
+  private hovered?: string
   private shaking?: ObjectView
   private moveMarker?: { point: Point; until: number }
   private indoors = false
+  private people?: Presence
+
+  residentInside(id: 'elder' | 'spouse') {
+    return id === 'elder' ? this.people?.elderInside : this.people?.spouse === 'room'
+  }
+
+  workerPosition(state: GameState, index: number) {
+    const hand = state.dynasty.workers[index]?.hand
+    if (!this.people || !hand || this.people.inside(hand) !== this.indoors) return
+    if (this.indoors) {
+      const room = this.room.root
+      const anchor = hand.job?.target === 'loom' ? 313 : hand.job?.target === 'wheel' ? 518 : 401
+      return { x: room.x + anchor * room.scale.x, y: room.y + (294 + index * 39) * room.scale.y }
+    }
+    const target = hand.job?.target ?? (state.dynasty.workers[index].contract === 'shepherd' ? 'stable' : 'garden')
+    const p = this.toWorld(sitePosition(state, target))
+    return { x: this.world.x + p.x * this.camera.scale, y: this.world.y + p.y * this.camera.scale + 10 + index * 23 }
+  }
   private swapping = false
   private selectedProp?: YardProp
   readonly camera: Camera
@@ -212,6 +288,10 @@ export class Scene {
     this.world.interactiveChildren = false
     // The stage clips input to the screen. Empty space on the edge can still be clamped to land.
     this.world.hitArea = { contains: () => true }
+    this.world.on('pointermove', event => {
+      this.hovered = event.pointerType === 'mouse' && !event.buttons ? this.pick(this.world.toLocal(event.global)) : undefined
+    })
+    app.canvas.addEventListener('pointerleave', () => { this.hovered = undefined })
     this.world.on('pointertap', event => {
       if (!this.camera.isTap(event.nativeEvent)) return
       const local = this.world.toLocal(event.global)
@@ -315,8 +395,9 @@ export class Scene {
     this.camera.update(dt)
     this.slope?.update(requested, dt, state, slopeFootprints(state))
     this.season = this.slope?.season ?? requested
+    const people = this.people = presence(state, preview, this.season)
     if (this.indoors) {
-      this.room.render(state, screen.width, screen.height, target, eventOpen, speed ? dt : 0, moving)
+      this.room.render(state, screen.width, screen.height, target, eventOpen, speed ? dt : 0, moving, people)
       return
     }
     const { center, scale } = this.camera
@@ -334,8 +415,9 @@ export class Scene {
     }
     this.swapMarkers.clear()
     this.renderProps(state, target)
+    for (const id of ['woodshed','haystack','garden','orchard']) this.nodes.get(id)!.blend(dt)
     if (this.swapping) this.renderSwap(state)
-    this.renderAnimals(state, dt * Math.sqrt(speed))
+    this.renderAnimals(state, dt * Math.sqrt(speed), people)
     this.hero.root.visible = !away(state, 'hero')
     const job = this.hero.root.visible ? state.hero.queue[0] : undefined
     if (job) {
@@ -347,12 +429,10 @@ export class Scene {
     const heroSprite = heroAsset(state, 'full', eventOpen && !work, this.season)
     if (this.hero.root.visible) this.displayHero = this.animatePerson(this.hero, this.displayHero, state.hero.position, dt,
       heroSprite, motion, waypoint)
-    this.spouse.root.visible = !!state.family.spouse && !away(state, 'spouse')
+    this.spouse.root.visible = people.spouse === 'yard'
     if (this.spouse.root.visible) {
-      const hours = state.hours % 24
-      const working = hours >= 8 && hours < 17 && !isFestive(state, eventOpen)
       const duty = state.dynasty.spouse.job?.target
-      const spot = duty ? sitePosition(state, duty) : working && state.family.spouseType === 'polissia' ? bushes[0] : plots[0]
+      const spot = duty ? sitePosition(state, duty) : state.family.spouseType === 'polissia' ? bushes[0] : plots[1]
       this.displaySpouse = this.animatePerson(this.spouse, this.displaySpouse, { x: spot.x + .95, y: spot.y + .8 }, dt,
         spouseAsset(state, 'full', eventOpen, this.season))
     }
@@ -367,12 +447,12 @@ export class Scene {
       }
     }
     const approach = elderApproach(state)
-    this.elder.clickable = elderPresent(state)
+    this.elder.clickable = elderPresent(state) && !people.elderInside
     this.elder.root.visible = !!approach || this.elder.clickable
     if (this.elder.root.visible) {
       const bench = sitePosition(state, 'bench')
       const seated = elderLodges(state) && !state.elder.visit && state.buildings.bench
-      const spot = seated ? { x: bench.x - .55, y: bench.y + .35 } : elderPlace
+      const spot = seated ? { x: bench.x - .55, y: bench.y + .35 } : elderLodges(state) ? {x: plots[0].x + 2, y: plots[0].y + 1} : elderPlace
       this.displayElder = this.animatePerson(this.elder, approach ? this.displayElder : undefined,
         approach ?? spot, dt, elderAsset(this.season, 'idle'))
       if (!approach) this.faceCamp(this.elder)
@@ -392,6 +472,10 @@ export class Scene {
       this.ring(this.merchant, 0xe9be75, .75)
     }
     if (selected && this.hero.root.visible) this.ring(this.hero, 0xf4d7a3, .95)
+    for (const id of ['cabin', 'tent', ...buildingIds]) {
+      const node = this.nodes.get(id)!
+      node.glow(node.root.visible && (target === id || this.hovered === id || this.selectedProp === id), scale)
+    }
     const highlighted = target ? this.nodes.get(target) : undefined
     if (highlighted?.root.visible && !plots.some(plot => plot.id === target)) this.ring(highlighted, 0xfae2a6, .94)
     this.effects(state, preview)
@@ -418,7 +502,8 @@ export class Scene {
     const natureTint = seasonalTint[this.season]
     this.nodes.get('tent')!.root.visible = state.camp !== 'packed'
     if (state.camp !== 'packed') this.drawSprite('tent', camps[state.camp].sprite, natureTint, true)
-    this.drawSprite('fire', 'campfire', undefined, true)
+    this.nodes.get('fire')!.root.visible = !state.fireRemoved
+    if (!state.fireRemoved) this.drawSprite('fire', 'campfire', state.fireHours ? undefined : 0x777883, true)
     for (const [index, stage] of state.trees.entries()) {
       const node = this.nodes.get(treeId(index))!
       node.root.visible = stage !== 'cleared'
@@ -556,9 +641,9 @@ export class Scene {
     if (texture) this.nodes.get(id)!.draw(key, emptyArt, texture, tint)
   }
 
-  private renderAnimals(state: GameState, dt: number) {
+  private renderAnimals(state: GameState, dt: number, people: Presence) {
     this.animalTime += dt
-    const visible = visibleAnimals(state)
+    const visible = visibleAnimals(state, people.hour, this.season === 'Зима')
     for (const [index, animal] of animalViews.entries()) {
       const node = this.nodes.get(animal.sprite)!
       node.root.visible = visible.includes(animal)
@@ -612,10 +697,8 @@ export class Scene {
     const { x, y } = view.root
     const scale = view.worldScale
     const radius = view.groundWidth * (view.matureTree ? .28 : .54) * scale
-    const marker = view.id === 'cabin' || view.id === 'tent' || Object.hasOwn(buildings, view.id)
-      ? this.markers.poly([x - radius, y, x, y - radius * .32, x + radius, y, x, y + radius * .32])
-      : this.markers.ellipse(x, y, radius, radius * .38)
-    marker.stroke({ color, width: 1.7 * scale, alpha })
+    if (view.id === 'cabin' || view.id === 'tent' || Object.hasOwn(buildings, view.id)) return
+    this.markers.ellipse(x, y, radius, radius * .38).stroke({ color, width: 1.7 * scale, alpha })
   }
 
   private animatePerson(view: ObjectView, previous: Point | undefined, goal: Point, dt: number, asset?: SpriteKey, work?: WorkMotion, waypoint?: Point) {
@@ -651,7 +734,7 @@ export class Scene {
 
   private workMotion(job: Order | undefined, dt: number): WorkMotion | undefined {
     this.chips.clear()
-    if (this.shaking) this.shaking.offset.x = 0
+    if (this.shaking) this.shaking.offset.rotation = 0
     this.shaking = undefined
     if (this.workJob !== job) this.workTime = 0
     this.workJob = job
@@ -665,14 +748,14 @@ export class Scene {
     const chopping = job.action === 'chop' || job.action === 'chopGrove'
     const woodwork = chopping || job.action === 'split' || job.action === 'uproot'
     const impact = (phase - .25) * .62
-    if (woodwork && impact >= 0 && impact < .28) {
+    if ((woodwork || Object.hasOwn(construction, job.action)) && impact >= 0 && impact < .28) {
       const cameraScale = this.camera.scale
       if (chopping && impact < .15) {
-        target.offset.x = Math.cos(impact * 72) * (1 - impact / .15) * 2.7 / (target.worldScale * cameraScale)
+        target.offset.rotation = toward * Math.cos(impact * 52) * (1 - impact / .15) * .021
         this.shaking = target
       }
       const age = impact / .28
-      const cutHeight = chopping ? 19 : 10
+      const cutHeight = chopping ? 19 : woodwork ? 10 : 28
       for (let index = 0; index < 4; index++) {
         const x = target.root.x + ((index - 1.5) * 2 - toward * age * (7 + index * 4)) / cameraScale
         const y = target.root.y - (cutHeight + Math.sin(age * Math.PI) * (4 + index * 3)) / cameraScale
