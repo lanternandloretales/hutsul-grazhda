@@ -137,7 +137,7 @@ export class GameAudio {
     }
     if (working && now >= this.nextWork) {
       this.nextWork = now + .55
-      if (working === 'chop' || working === 'split' || working === 'uproot') this.play('axe')
+      if (working === 'chop' || working === 'chopGrove' || working === 'split' || working === 'uproot') this.play('axe')
       else if (Object.hasOwn(construction, working) || working === 'repairSite' || working === 'makeTools' || working === 'forgeAxe') this.play('hammer')
     }
   }

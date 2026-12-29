@@ -5,7 +5,7 @@ import { weatherAt } from '../core/weather'
 import { goods, type Good } from '../entities/inventory'
 import { buildingIds } from '../world/map'
 import { livestockActions, livestockOffers } from './animals'
-import { buildings, hasInterior, hasShelter } from './construction'
+import { buildings, hasInterior } from './construction'
 
 export const toolNames = ['Іржава сокира', 'Звичайна сокира', 'Заточена сокира', 'Кована гуцульська сокира'] as const
 export const toolRates = [.75, 1, 1.22, 1.42] as const
@@ -54,7 +54,7 @@ function weatherDamage(state: GameState, hour: number, notify: (message: string)
     : weather === 'rain' && seasonAt(state.hours) === 'Літо' && day % 7 === 5 ? 'Град'
     : day % 29 === 16 && (state.stoveHours > 0 || state.survival.forgeHours > 0 || state.survival.smokeHours > 0) ? 'Пожежа' : undefined
   if (!event) return
-  const candidates = repairableSites.filter(id => id === 'cabin' ? hasShelter(state.plots.cabin.stage) : state.buildings[id] > 0)
+  const candidates = repairableSites.filter(id => id === 'cabin' ? hasInterior(state.plots.cabin.stage) : state.buildings[id] > 0)
   const target = candidates[day % candidates.length]
   if (event === 'Град' && state.plots.garden.stage === 'sown') state.plots.garden.readyAt += 12
   if (!target) return

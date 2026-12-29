@@ -2,13 +2,14 @@ import { holidayAt, seasonAt, type Season } from '../core/calendar'
 import type { GameState } from '../core/state'
 import { construction } from '../systems/construction'
 import { stoveUpgrades } from '../systems/interior'
+import { groveIndices } from '../world/map'
 import type { SpriteKey } from './assetPaths'
 
 type View = 'full' | 'portrait'
 export const heiress = (state: GameState) =>
   state.dynasty.currentHeir !== undefined && state.family.children[state.dynasty.currentHeir]?.kind === 'daughter'
 const heavyWork = new Set<string>([
-  'chop', 'uproot', 'clear', 'split', 'till', 'sow', 'harvest', 'gatherHay', 'plantApple', ...stoveUpgrades,
+  'chop', 'chopGrove', 'gatherStone', 'uproot', 'clear', 'split', 'till', 'sow', 'harvest', 'gatherHay', 'plantApple', ...stoveUpgrades,
 ])
 
 export const usesWorkSprite = (action: string) => heavyWork.has(action) || Object.hasOwn(construction, action)
@@ -43,11 +44,11 @@ const trees = [
 const treeNames = { spruce_1: 'Смерека', spruce_2: 'Смерека', beech: 'Бук', maple: 'Клен', birch: 'Береза', birch_grove: 'Березовий гай' }
 
 export function treeName(index: number) {
-  return treeNames[trees[index] ?? 'spruce_1']
+  return groveIndices.includes(index) ? treeNames.birch_grove : treeNames[trees[index] ?? 'spruce_1']
 }
 
 export function treeAsset(index: number, season: Season): SpriteKey {
-  const species = trees[index] ?? 'spruce_1'
+  const species = groveIndices.includes(index) ? 'birch_grove' : trees[index] ?? 'spruce_1'
   if (species === 'spruce_1' || species === 'spruce_2') return season === 'Зима' ? `${species}_winter` : species
   return `${species}_${season === 'Зима' ? 'winter' : season === 'Осінь' ? 'autumn' : 'summer'}`
 }

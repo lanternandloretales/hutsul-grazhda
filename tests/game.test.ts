@@ -31,7 +31,7 @@ const session = () => {
   const run = (target: string, action: ActionKey) => {
     expect(siteActions(s, target)).toContain(action)
     expect(order(s, target, action)).toBeUndefined()
-    for (let i = 0; s.hero.queue.length && i < 800; i++) loop.advance(s, .22)
+    for (let i = 0; s.hero.queue.length && i < 3000; i++) loop.advance(s, .22)
     expect(s.hero.queue).toHaveLength(0)
   }
   return { s, loop, run }
@@ -157,7 +157,7 @@ describe('session and persistence', () => {
       }
       expect(() => decode('{')).toThrow()
       expect(() => restore({ ...s, speed: -1 })).toThrow()
-      expect(() => restore({ ...s, version: 7 })).toThrow()
+      expect(() => restore({ ...s, version: 8 })).toThrow()
       s.market.trip = { traveler: 'hero', arrivesAt: 1e8, returnsAt: 1e8 + 1 }
       expect(() => restore(s)).toThrow()
     } finally { vi.unstubAllGlobals() }
@@ -177,13 +177,14 @@ describe('homestead', () => {
     const { s, loop, run } = session()
     run('tree-0', 'chop')
     expect(s.stock).toMatchObject({ logs: 3, wood: 4 })
-    run('cabin', 'kurenFrame')
-    run('cabin', 'kuren')
-    expect(s.plots.cabin.stage).toBe('kuren')
+    run('tent', 'kurenFrame')
+    run('tent', 'kuren')
+    expect(s.camp).toBe('kuren')
+    expect(s.plots.cabin.stage).toBe('empty')
     expect(s.stock).toMatchObject({ logs: 1, wood: 2 })
     run('chopping', 'buildChopping')
     run('fire', 'fuel')
-    run('cabin', 'sleep')
+    run('tent', 'sleep')
     loop.advance(s, 900 - (s.hours - 8) * 12.5)
     expect(s.hours).toBeCloseTo(80, 1)
     expect(s.guest.phase).toBe('waiting')
@@ -213,14 +214,24 @@ describe('homestead', () => {
     }
     scan()
     s.hours = dateHours(1841, 8, 10)
+    s.camp = 'kurenFrame'
+    scan()
+    s.camp = 'kuren'
+    Object.assign(s.stock, { mushrooms: 2, eggs: 2, potato: 2 })
     s.trees[0] = 'stump'
     s.orchardReadyAt = s.hours
     for (const stage of Object.keys(dwelling) as DwellingPhase[]) {
       s.plots.cabin.stage = stage
       scan()
     }
-    s.houseLevel = 2
     s.plots.cabin.stage = 'roof'
+    const empty = { ...s.buildings }
+    Object.assign(s.buildings, { woodshed: 1, carpentry: 1, komora: 1 })
+    scan()
+    s.houseLevel = 2
+    Object.assign(s.buildings, { gate: 2, stable: 2 })
+    scan()
+    s.buildings = empty
     s.family.spouse = 'Олена'
     s.survival.damage.cabin = 1
     for (const stage of ['empty', 'tilled', 'sown'] as const) {
@@ -253,14 +264,22 @@ describe('homestead', () => {
     expect(s.stock).toMatchObject({ herbs: 1, berries: 3 })
     expect(blocked(s, 'bush-1', 'forage')).toBeTruthy()
     run('bush-0', 'forage')
+    run('fire', 'warm')
+    run('tent', 'sleep')
     run('tree-3', 'chop')
-    run('cabin', 'kurenFrame')
-    run('cabin', 'kuren')
+    run('tree-4', 'chop')
+    run('fire', 'warm')
+    run('tent', 'kurenFrame')
+    run('tent', 'kuren')
+    run('tent', 'sleep')
+    run('bag', 'eat')
     run('garden', 'clear')
     run('boulder-0', 'clear')
     expect(s.stock.stone).toBe(11)
+    Object.assign(s.hero.needs, { rest: 100, warmth: 100, satiety: 100 })
     run('cabin', 'hutSite')
     run('cabin', 'hutFooting')
+    Object.assign(s.hero.needs, { rest: 100, warmth: 100, satiety: 100 })
     run('cabin', 'foundation')
     expect(s.stock.stone).toBe(1)
     expect(restore(s)).toEqual(s)
@@ -269,14 +288,23 @@ describe('homestead', () => {
   it('completes the house, crafts furniture and cooks via real queued work', () => {
     const { s, run } = session()
     s.plots.cabin.stage = 'foundation'
-    Object.assign(s.stock, { logs: 40, water: 3, stone: 8 })
-    for (const phase of ['walls', 'rafters', 'roof'] as const) run('cabin', phase)
+    Object.assign(s.stock, { logs: 60, water: 3, stone: 8, boards: 9, wood: 80, nails: 12 })
+    const build = (action: ActionKey) => {
+      for (let i = 0; i < 6; i++) {
+        Object.assign(s.hero.needs, { rest: 100, warmth: 100, satiety: 100 })
+        run('cabin', action)
+        if (!s.pausedWork.length) return
+      }
+      throw Error(action)
+    }
+    for (const phase of ['walls', 'rafters', 'roof'] as const) build(phase)
     expect(hasInterior(s.plots.cabin.stage)).toBe(true)
     run('furnish', 'craftTable')
     run('stove', 'lightStove')
     run('stove', 'bake')
     expect(s.stock.bread).toBe(2)
-    run('cabin', 'upgradeHouse')
+    Object.assign(s.buildings, { komora: 1, woodshed: 1, carpentry: 1 })
+    build('upgradeHouse')
     run('furnish', 'craftLoom')
     expect(s.furnishings).toMatchObject({ table: 1, loom: 1 })
     expect(restore(s)).toEqual(s)

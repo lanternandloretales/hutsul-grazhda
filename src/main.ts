@@ -1,7 +1,7 @@
 import './style.css'
 import { GameAudio } from './core/audio'
 import { seasonAt } from './core/calendar'
-import { createLoop, order } from './core/game'
+import { cancelOrder, createLoop, order } from './core/game'
 import { clearAutosave, decode, load, save, saveTitle } from './core/saves'
 import { newGame, type GameState } from './core/state'
 import { dayPartHours, weatherAt } from './core/weather'
@@ -56,7 +56,7 @@ async function start(root: HTMLElement) {
   ])
   const audio = new GameAudio()
   const loop = createLoop(message => hud.notify(message), action => {
-    if (action === 'chop') audio.play('fall')
+    if (action === 'chop' || action === 'chopGrove') audio.play('fall')
   })
   root.addEventListener('pointerdown', () => audio.unlock(), { passive: true })
   root.addEventListener('keydown', () => audio.unlock())
@@ -89,7 +89,7 @@ async function start(root: HTMLElement) {
   function interior(next: boolean) {
     if (next && (!hasInterior(state.plots.cabin.stage) || away(state, 'hero'))) return
     if (swapping) swapMode(false)
-    if (next) loop.stopMoving()
+    if (next !== indoors) loop.stopMoving()
     indoors = next
     scene?.interior(next)
     hud.interior(next)
@@ -120,9 +120,10 @@ async function start(root: HTMLElement) {
   }
 
   function issue(id: string, action: ActionKey) {
-    const reason = order(state, id, action)
+    let summary = ''
+    const reason = order(state, id, action, message => { summary = message })
     if (!reason) loop.stopMoving()
-    hud.notify(reason ?? `Додано до черги · ${actions[action].name}`)
+    hud.notify(reason ?? (summary || 'Додано до черги · ' + actions[action].name))
     hud.updated(state)
   }
 
@@ -139,8 +140,9 @@ async function start(root: HTMLElement) {
     else if (openMarket(state, 'merchant') && offersAt(state, 'merchant').some(item => item === good)) converse('merchant')
     else {
       const advice: Partial<Record<Good, string>> = {
-        stone: 'Після розчищення валунів камінь можна придбати в купця від п’ятого дня.',
-        logs: 'Дерева відростають на узліссі зі зміною сезону, окрім зими.',
+        tiles: 'Косівські кахлі продають на ярмарку після поручительства Старого від другого року.',
+        stone: 'Камінь є на березі біля кладки. Від п’ятого дня його також продає купець.',
+        logs: 'Колоди продає купець. Дерева відростають на узліссі зі зміною сезону, окрім зими.',
         rope: 'Мотузку можна придбати в купця взимку або на ярмарку.',
         herbs: 'Зберіть трави з кущів афин. Кущі відновлюються за три доби.',
         boards: 'У столярні розпиляйте колоду на дошки.',
@@ -172,13 +174,26 @@ async function start(root: HTMLElement) {
       return
     }
 
+    if (indoors && id === 'door') {
+      hud.closePanel()
+      loop.moveInside(state, 'door', () => interior(false))
+      return
+    }
     if (id === 'furnish' || isInteriorTarget(id)) {
       if (isInteriorTarget(id) && !interiorTargetAvailable(state, id)) return
       if (!indoors) interior(true)
       if (indoors) {
-        if (id === 'chest') audio.play('paper')
         hud.select()
-        hud.openTarget(id)
+        if (id === 'furnish') hud.openTarget(id)
+        else {
+          hud.closePanel()
+          const destination = loop.moveInside(state, id, () => {
+            if (id === 'chest') audio.play('paper')
+            hud.openTarget(id)
+          })
+          if (!destination) hud.notify('До цього місця немає проходу.')
+          else if (!state.speed) hud.notify('Шлях обрано. Зніміть паузу, щоб підійти.')
+        }
       }
       return
     }
@@ -188,7 +203,7 @@ async function start(root: HTMLElement) {
     if (quick) {
       if (['elder', 'guest', 'merchant', 'spouse'].includes(id)) return converse(id)
       const action = siteActions(state, id)[0]
-      if (['chop', 'uproot', 'forage', 'clear', 'pickMushrooms', 'pickApples'].includes(action)) return issue(id, action)
+      if (['chop', 'chopGrove', 'uproot', 'forage', 'clear', 'pickMushrooms', 'pickApples'].includes(action)) return issue(id, action)
     }
     hud.select()
     if (id === 'komora' || id === 'bag') audio.play('paper')
@@ -210,6 +225,11 @@ async function start(root: HTMLElement) {
   function moveHero(point: Point, painted: boolean) {
     lastTap = undefined
     if (hud.worldTarget) hud.closePanel()
+    if (hasGame && indoors && !hud.dialogOpen && !state.wildlifeEncounter) {
+      const destination = loop.moveInside(state, point)
+      if (destination) hud.closePanel()
+      return destination
+    }
     if (hasGame && !indoors && !swapping && !hud.dialogOpen && !away(state, 'hero') && !state.wildlifeEncounter) {
       return loop.move(state, point, painted)
     }
@@ -309,8 +329,8 @@ async function start(root: HTMLElement) {
     },
     order: issue,
     cancel(index) {
-      state.hero.queue.splice(index, 1)
-      hud.notify('Завдання скасовано.')
+      hud.notify(cancelOrder(state, index))
+      autosave()
       hud.updated(state)
     },
     focus(id) {
@@ -408,7 +428,7 @@ async function start(root: HTMLElement) {
     const preview = hud.atmospherePreview
     const activity = loop.activity
     audio.update(state, indoors, preview.weather ?? weatherAt(state.hours, view.season),
-      preview.time ? dayPartHours[preview.time] : state.hours % 24, activity.walking && !indoors, activity.working,
+      preview.time ? dayPartHours[preview.time] : state.hours % 24, activity.walking, activity.working,
       !hasGame || !hud.effectiveSpeed)
     uiTime += elapsed
     if (uiTime >= .16) {

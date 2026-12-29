@@ -2,7 +2,7 @@ import { startingGoods, type Inventory } from '../entities/inventory'
 import type { Family, FamilyNames } from '../entities/family'
 import { newDynasty, type Dynasty } from '../entities/dynasty'
 import type { ChronicleEntry } from './chronicle'
-import { startingPerson, type Person } from '../entities/person'
+import { startingPerson, type Order, type Person } from '../entities/person'
 import type { LivestockAction } from '../systems/animals'
 import type { WildlifeEncounter } from '../systems/wildlife'
 import { emptyFurnishings, type Furnishings } from '../systems/interior'
@@ -16,7 +16,10 @@ export type VisitPhase = 'pending' | 'arriving' | 'waiting' | 'leaving' | 'done'
 export const speeds: Speed[] = [0, 1, 2, 4]
 
 export interface GameState {
-  version: 6
+  version: 7
+  camp: 'tent' | 'kurenFrame' | 'kuren' | 'packed'
+  pausedWork: Pick<Order, 'target' | 'action' | 'progress'>[]
+  room: { position: Point; facing: number }
   settings: { muted: boolean; volume: number; contrast: number; sharpness: number; goalCollapsed: boolean }
   dynasty: Dynasty
   chronicle: ChronicleEntry[]
@@ -64,7 +67,10 @@ export interface GameState {
 export function newGame(name?: string, preferred: FamilyNames = { spouse: '', daughter: [], son: [] }): GameState {
   const hero = startingPerson(name)
   return {
-    version: 6,
+    version: 7,
+    camp: 'tent',
+    pausedWork: [],
+    room: { position: { x: 538, y: 252 }, facing: -1 },
     settings: { muted: false, volume: .55, contrast: .18, sharpness: .65, goalCollapsed: false },
     dynasty: newDynasty(),
     chronicle: [{ at: 8, text: `${hero.name} оселився біля потічка. Тут почалася історія роду.` }],

@@ -12,25 +12,8 @@ import { seasonAt } from '../core/calendar'
 import { elderLodges } from '../systems/elder'
 import { away } from '../systems/market'
 
-const roomWidth = 820
-const roomHeight = 462
-type Slot = [x: number, y: number, width: number, height: number]
-
-const furnishings = {
-  pokut: [454, 143, 53, 64],
-  zherdka: [323, 194, 85, 58],
-  provisions: [542, 177, 75, 59],
-  gear: [619, 222, 60, 56],
-  mysnyk: [187, 275, 68, 73],
-  stove: [488, 220, 108, 118],
-  bed: [257, 312, 128, 95],
-  rug: [417, 382, 216, 112],
-  table: [435, 335, 125, 88],
-  chest: [341, 375, 78, 64],
-  wheel: [535, 291, 55, 69],
-  loom: [368, 255, 95, 98],
-  cradle: [272, 354, 67, 51],
-} satisfies Record<string, Slot>
+import { doorSlot, furnishings, type Slot } from '../world/room'
+import { nativeFacing } from './geometry'
 
 const clickable: InteriorTarget[] = ['stove', 'bed', 'table', 'chest', 'wheel', 'loom']
 const roomTargets = [...clickable, 'elder' as const]
@@ -46,28 +29,32 @@ const crafted = {
 
 export class InteriorView {
   readonly root = new Container({ sortableChildren: true, visible: false })
+  private display?: Point
+  private stride = 0
   private readonly pieces = new Map<string, Sprite>()
 
   constructor(private readonly library: SpriteLibrary) {}
 
-  render(state: GameState, width: number, height: number, target: string | undefined, festive: boolean) {
+  render(state: GameState, width: number, height: number, target: string | undefined, festive: boolean, dt: number, moving: boolean) {
     const job = state.hero.queue[0]
     if (job && isFurnishingAction(job.action)) this.library.get(crafted[job.action], true)
     const compact = width <= 900 || height <= 520
-    const top = width <= 720 ? 108 : compact ? 63 : 78
-    const bottom = width <= 520 ? 134 : compact ? 87 : 118
+    const top = width <= 720 ? 104 : compact ? 58 : 82
+    const bottom = width <= 520 ? 134 : compact ? 74 : 122
     const available = Math.max(100, height - top - bottom)
-    const usableWidth = width >= 700 && target ? width - 350 : width
-    const scale = Math.min(1.35, (usableWidth - 20) / roomWidth, available / roomHeight)
+    const usableWidth = width >= 700 && target ? width - 346 : width
+    const shell: Slot = roomLevel(state) === 1 ? [410, 444, 547, 416] : [410, 446, 584, 425]
+    const scale = Math.min((usableWidth - 8) / shell[2], available / shell[3])
     this.root.scale.set(scale)
-    this.root.position.set(Math.round((usableWidth - roomWidth * scale) / 2), Math.round(top + (available - roomHeight * scale) / 2))
+    this.root.position.set(Math.round(usableWidth / 2 - 410 * scale),
+      Math.round(top + available / 2 - (shell[1] - shell[3] / 2) * scale))
 
     const owned = state.furnishings
-    this.piece('shell', `interior_shell_lvl${roomLevel(state)}`, [410, 451, 780, 430], 0)
+    this.piece('shell', `interior_shell_lvl${roomLevel(state)}`, shell, 0)
     this.piece('rug', 'interior_rug', furnishings.rug, 1, !!owned.rug)
     this.piece('pokut', 'pokut', furnishings.pokut, 2, !!owned.pokut)
-    this.piece('zherdka', 'zherdka', furnishings.zherdka, 2, !!owned.zherdka)
-    this.piece('provisions', 'hanging_provisions', furnishings.provisions, 2,
+    this.piece('zherdka', 'zherdka', state.houseLevel === 1 ? furnishings.zherdka : [272, 235, 43, 37], 2, !!owned.zherdka)
+    this.piece('provisions', 'hanging_provisions', state.houseLevel === 1 ? furnishings.provisions : [364, 191, 39, 33], 2,
       state.stock.driedApples > 0 || state.stock.mushrooms > 0 || state.stock.potato > 0 || state.stock.herbs > 0)
     this.piece('gear', 'hutsul_gear_rack', furnishings.gear, 2, hasGear(state))
     this.piece('mysnyk', owned.mysnyk === 2 ? 'mysnyk_lvl2' : 'mysnyk_lvl1', furnishings.mysnyk, 2, !!owned.mysnyk)
@@ -89,21 +76,33 @@ export class InteriorView {
         !!table?.visible && state.tableSet && position >= 0)
     }
 
-    const furniture = job && job.progress > 0 && (job.action === 'weaveRug' ? 'loom' : clickable.find(id => id === job.target))
-    const heroX = furniture === 'stove' ? furnishings.stove[0] - 43 : furniture ? furnishings[furniture][0] + 28 : 511
-    const heroY = furniture ? furnishings[furniture][1] + 13 : 327
-    this.piece('hero', heroAsset(state, 'full', festive), [heroX, heroY, 44, 92], floorDepth(heroY), !away(state, 'hero'))
-    this.piece('spouse', spouseAsset(state, 'full', festive), [548, 258, 43, 88], floorDepth(258), !!state.family.spouse && !away(state, 'spouse'))
-    this.piece('elder', elderAsset(seasonAt(state.hours), 'idle'), [577, 272, 46, 84], floorDepth(272), elderLodges(state))
+    const feet = state.room.position
+    if (!this.display || !moving) this.display = { ...feet }
+    const blend = 1 - Math.exp(-dt * 19)
+    this.display.x += (feet.x - this.display.x) * blend
+    this.display.y += (feet.y - this.display.y) * blend
+    this.stride = moving ? this.stride + dt * 12 : 0
+    const { x, y } = this.display
+    const key = heroAsset(state, 'full', festive)
+    this.piece('hero', key, [x, y - 2 * Math.abs(Math.sin(this.stride)), 34, 79], floorDepth(y), !away(state, 'hero'))
+    const hero = this.pieces.get('hero')
+    if (hero) hero.scale.x = Math.abs(hero.scale.x) * state.room.facing * (nativeFacing[key as keyof typeof nativeFacing] ?? 1)
+    this.piece('spouse', spouseAsset(state, 'full', festive), [570, 269, 32, 72], floorDepth(269), !!state.family.spouse && !away(state, 'spouse'))
+    this.piece('elder', elderAsset(seasonAt(state.hours), 'idle'), [368, 250, 34, 72], floorDepth(250), elderLodges(state))
     const sleepOnStove = state.stoveHours > 0
-    this.piece('cat', 'cat_sleep', sleepOnStove ? [478, 126, 31, 20] : [384, 364, 34, 22],
-      floorDepth(sleepOnStove ? furnishings.stove[1] + .2 : 364),
+    this.piece('cat', 'cat_sleep', sleepOnStove ? [466, 149, 28, 18] : [367, 337, 29, 19],
+      floorDepth(sleepOnStove ? furnishings.stove[1] + .2 : 337),
       catActivity(state) === 'cat_sleep')
   }
 
+  local(point: Point) {
+    return { x: (point.x - this.root.x) / this.root.scale.x, y: (point.y - this.root.y) / this.root.scale.y }
+  }
+
   pick(point: Point) {
-    const x = (point.x - this.root.x) / this.root.scale.x
-    const y = (point.y - this.root.y) / this.root.scale.y
+    const { x, y } = this.local(point)
+    const [doorX, doorY, width, height] = doorSlot
+    if (Math.abs(x - doorX) < width / 2 && y < doorY && y > doorY - height) return 'door'
     const radius = 22 / this.root.scale.x
     const visible = roomTargets.flatMap(id => {
       const piece = this.pieces.get(id)

@@ -1,6 +1,6 @@
 import type { GameState } from '../core/state'
 import { sitePosition } from '../systems/actions'
-import { dwellingPhase, hasShelter } from '../systems/construction'
+import { dwellingPhase } from '../systems/construction'
 import { bridgeRow, buildingIds, distance, fire, isYardProp, mapSize, plots, riverX, tent, type Point } from './map'
 
 const spacing = .5
@@ -49,11 +49,11 @@ export function walkPath(state: GameState, destination: Point, painted: boolean)
   }
   reserve(fire, .75, .64)
   const cabin = state.plots.cabin.stage
-  if (!hasShelter(cabin)) reserve(tent, 1.4, 1)
-  if (dwellingPhase(cabin)) reserve(plots[0], cabin === 'fortress' ? 2.15 : 1.55, 1.15)
+  if (state.camp !== 'packed') reserve(tent, 1.45, 1.1)
+  if (dwellingPhase(cabin)) reserve(plots[0], cabin === 'fortress' ? 3.6 : 2.95, 1.9)
   for (const id of buildingIds) {
     if (!state.buildings[id] || id === 'bridge') continue
-    reserve(sitePosition(state, id), isYardProp(id) ? .84 : 1.2, isYardProp(id) ? .62 : .9)
+    reserve(sitePosition(state, id), isYardProp(id) ? .84 : 1.65, isYardProp(id) ? .62 : 1.2)
   }
   const walkable: Walkable = point => ground(point) && footprints.every(outside => outside(point))
   if (walkable(origin) && walkable(destination) && clearSegment(origin, destination, walkable)) return [destination]

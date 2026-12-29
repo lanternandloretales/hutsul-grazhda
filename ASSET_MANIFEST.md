@@ -1,6 +1,6 @@
 # Спрайти «Гуцульської ґражди»
 
-Шляхи наведено від `public/assets/`. Реєстр для PixiJS і HUD міститься в [src/render/assetPaths.ts](src/render/assetPaths.ts). Він охоплює всі 189 файлів PNG, включно з текстурою схилу.
+Шляхи наведено від `public/assets/`. Реєстр для PixiJS і HUD міститься в [src/render/assetPaths.ts](src/render/assetPaths.ts). Він охоплює всі 212 файлів PNG, включно з текстурою схилу.
 
 ## Карта й природа
 
@@ -73,7 +73,7 @@
 
 ## Інтерфейс і товари
 
-Квадратні слоти використовують `ui/card_frame_parchment.png`, портрети й події використовують `ui/card_frame_parchment_vertical.png`. Запаси, ремесла й ярмарок беруть іконки з `items/`. Гаманцю відповідають `items/cut_coins.png`, `items/kreuzers.png` та `items/florins.png`. Дід використовує `characters/elder_idle.png` та `characters/elder_portrait.png` і відповідні варіанти із суфіксом `_winter`.
+Квадратні слоти використовують `ui/card_frame_parchment.png`, портрети й події використовують `ui/card_frame_parchment_vertical.png`. Запаси, ремесла й ярмарок беруть іконки з `items/`. Дошки, будз, свіже м’ясо й набори кахлів мають текстові підписи без чужих іконок. Гаманцю відповідають `items/cut_coins.png`, `items/kreuzers.png` та `items/florins.png`. Дід використовує `characters/elder_idle.png` та `characters/elder_portrait.png` і відповідні варіанти із суфіксом `_winter`.
 
 ## Завантаження
 

@@ -5,7 +5,7 @@ import { contracts, duties, newDescendant, newHand, paths, rankPace, traitPair, 
 import { randomName, sonsNames, womenNames, type ChildKind } from '../entities/family'
 import { goods } from '../entities/inventory'
 import { heroStart, bushes, mushrooms } from '../world/map'
-import { actions, blocked, bushId, mushroomId, type ActionKey } from './actions'
+import { actions, blocked, resumable, bushId, mushroomId, type ActionKey } from './actions'
 import { changeMood, queueEvent } from './community'
 import { hasInterior } from './construction'
 import { finish } from './homestead'
@@ -86,6 +86,9 @@ export function succeed(state: GameState) {
   family.courtship = undefined
   family.celebrationUntil = 0
   hero.name = child.name
+  for (const { target, action, progress } of hero.queue) {
+    if (progress && resumable(action)) state.pausedWork.push({ target, action, progress })
+  }
   hero.queue.length = 0
   hero.needs = { health: profile.hand.health, warmth: 75, rest: 85, satiety: 75 }
   Object.assign(hero.position, heroStart)
@@ -131,7 +134,7 @@ function availableJob(state: GameState, duty: Duty, hand: Hand, urgent = false) 
       action === 'lightStove' && (state.stoveHours > 0 || state.stock.flour < 2 || !state.stock.water || state.stock.bread >= 4))) return false
     if (state.hero.queue.some(job => job.target === target && job.action === action)) return false
     if (coworkers.some(person => person !== hand && person.job?.target === target && person.job.action === action)) return false
-    return !blocked(state, target, action)
+    return !blocked(state, target, action, undefined, true)
   })
 }
 
@@ -154,7 +157,8 @@ function work(state: GameState, hand: Hand, seed: number, priorities: readonly D
     traitPair(seed).reduce((rate, trait) => rate * traits[trait].pace, 1)
   if (job.progress + 1e-8 < actions[job.action].hours) return
   delete hand.job
-  if (blocked(state, job.target, job.action)) return urgent
+  if (blocked(state, job.target, job.action, undefined, true)) return urgent
+  state.pausedWork = state.pausedWork.filter(q => q.target !== job.target || q.action !== job.action)
   finish(state, job.target, job.action)
   hand.practice += actions[job.action].hours
   if (urgent) notify(`Ручний наказ виконано · ${actions[job.action].name}.`)

@@ -1,13 +1,13 @@
 import { newGame, speeds, type GameState, type VisitPhase } from './state'
-import { goods, newGoods, type Good } from '../entities/inventory'
+import { goods, edibleGoods, tableFoods, newGoods, type Good } from '../entities/inventory'
 import { brides, childKinds, type BrideId } from '../entities/family'
 import { contractKeys, dutyKeys, newDescendant, paths, wageGoods, yearHours, type ChildPath, type Hand } from '../entities/dynasty'
 import { nameLimit, needs, normalizeName, type Need, type Order } from '../entities/person'
-import { actions, sites, type ActionKey } from '../systems/actions'
-import { buildingIds, distance, entrance, fire, guestPlace, heroStart, mapSize, plots, yardProps, yardPropSlots, type PlotStage } from '../world/map'
+import { actions, food, resumable, sites, type ActionKey } from '../systems/actions'
+import { buildingIds, distance, entrance, fire, guestPlace, groveIndices, heroStart, mapSize, plots, yardProps, yardPropSlots, type PlotStage } from '../world/map'
 import { calendar } from './calendar'
 import { livestockActions } from '../systems/animals'
-import { buildings, dwelling, hasInterior, hayCapacity, type DwellingPhase } from '../systems/construction'
+import { buildings, camps, dwelling, hasInterior, hayCapacity, type DwellingPhase } from '../systems/construction'
 import { wildlifeEvents, type WildlifeEventId } from '../systems/wildlife'
 import { communityEvents, eventOptions, eventTitle } from '../systems/community'
 import { elderHomes, elderVisits } from '../systems/elder'
@@ -206,7 +206,8 @@ export function decode(json: string): GameState {
   let input: Record<string, unknown>
   try { input = record(JSON.parse(json)) } catch { throw invalid() }
   const legacy = input.version === 1
-  const stepFive = input.version === 6
+  const separated = input.version === 7
+  const stepFive = separated || input.version === 6
   const stepFour = stepFive || input.version === 5
   const current = stepFour || input.version === 4
   const modern = current || input.version === 3
@@ -265,16 +266,28 @@ export function decode(json: string): GameState {
   state.hero.queue = list(hero.queue, 12).flatMap((value): Order[] => {
     const job = record(value)
     if (!stepFour && typeof job.action === 'string' && retiredActions.includes(job.action)) return []
-    const action = choice(job.action, Object.keys(actions) as ActionKey[])
+    let action = choice(job.action, Object.keys(actions) as ActionKey[])
     if (typeof job.automatic !== 'boolean') throw invalid()
-    return [{ action, target: choice(job.target, Object.keys(sites).filter(id => id !== 'guest')),
-      automatic: job.automatic, progress: number(job.progress, 0, actions[action].hours) }]
+    const target = choice(job.target, Object.keys(sites).filter(id => id !== 'guest'))
+    if (!separated && action === 'chop' && target.startsWith('tree-') && groveIndices.includes(Number(target.slice(5)))) action = 'chopGrove'
+    const order: Order = { action, target, automatic: job.automatic, progress: number(job.progress, 0, actions[action].hours) }
+    if (action === 'eat') order.meal = job.meal === undefined ? food(state, target)
+      : choice(job.meal, target === 'table' ? tableFoods : edibleGoods)
+    if (action === 'sleep' && job.sleepStart) {
+      const start = record(job.sleepStart)
+      order.sleepStart = { rest: number(start.rest, 0, 100), warmth: number(start.warmth, 0, 100) }
+    }
+    return [order]
   })
   if (state.hero.queue.some((job, index) => job.automatic && index !== 0)) throw invalid()
   if (state.hero.queue[0]?.automatic) state.hero.queue.shift()
   const parcels = record(input.plots)
   for (const plot of plots) {
     const saved = record(parcels[plot.id])
+    if (!separated && plot.id === 'cabin' && (saved.stage === 'kurenFrame' || saved.stage === 'kuren')) {
+      state.camp = saved.stage
+      continue
+    }
     const stages: PlotStage[] = plot.use === 'garden' ? ['tilled', 'sown']
       : modern ? Object.keys(dwelling) as DwellingPhase[] : ['foundation', 'walls', 'rafters', 'roof']
     state.plots[plot.id] = { stage: choice(saved.stage, [...clearing, ...stages]), readyAt: number(saved.readyAt) }
@@ -282,6 +295,28 @@ export function decode(json: string): GameState {
   if (!modern && state.plots.cabin.stage === 'empty' && state.hero.queue.some(job => job.target === 'cabin' && job.action === 'foundation')) {
     state.plots.cabin.stage = 'hutFooting'
   }
+  if (separated) {
+    state.camp = choice(input.camp, [...Object.keys(camps), 'packed'] as GameState['camp'][])
+    if (state.camp === 'packed' && !hasInterior(state.plots.cabin.stage)) throw invalid()
+    const room = record(input.room), position = record(room.position)
+    state.room = { position: { x: number(position.x, 0, 820), y: number(position.y, 0, 461) }, facing: choice(room.facing, [-1, 1]) }
+    state.pausedWork = list(input.pausedWork, Object.keys(sites).length * 3).map(value => {
+      const job = record(value)
+      const target = choice(job.target, Object.keys(sites))
+      const action = choice(job.action, Object.keys(actions) as ActionKey[])
+      if (!resumable(action) || state.hero.queue.some(q => q.action === action && q.target === target)) throw invalid()
+      return { target, action, progress: number(job.progress, 0, actions[action].hours) }
+    })
+    if (new Set(state.pausedWork.map(job => job.target + ':' + job.action)).size !== state.pausedWork.length) throw invalid()
+  } else {
+    if (hasInterior(state.plots.cabin.stage)) state.camp = 'packed'
+    else if (Object.hasOwn(dwelling, state.plots.cabin.stage)) state.camp = 'kuren'
+    for (const job of state.hero.queue) {
+      if (job.target === 'cabin' && (job.action === 'kurenFrame' || job.action === 'kuren' ||
+        (!hasInterior(state.plots.cabin.stage) && ['sleep', 'eat', 'heal'].includes(job.action)))) job.target = 'tent'
+    }
+  }
+  state.stock.tent = state.camp === 'packed' ? 1 : 0
   const savedTrees = list(input.trees, state.trees.length)
   if (![9, 18, state.trees.length].includes(savedTrees.length)) throw invalid()
   if (savedTrees.length === 9 && distance(state.hero.position, fire) < 1.45) state.hero.position = { ...heroStart }
@@ -347,6 +382,7 @@ export function decode(json: string): GameState {
       })
     }
   }
+  if (state.plots.cabin.stage === 'fortress') state.houseLevel = 2
   const guest = record(input.guest)
   const phase = choice(guest.phase, visits)
   const guestPosition = point(guest.position)

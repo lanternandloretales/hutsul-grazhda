@@ -5,14 +5,14 @@ import { dayPartHours, weatherAt, type AtmospherePreview } from '../core/weather
 import type { Order } from '../entities/person'
 import { boulderId, bushId, mushroomId, sitePosition, treeId } from '../systems/actions'
 import { animalViews, gateOpen, visibleAnimals } from '../systems/animals'
-import { buildings, dwelling, dwellingPhase, fenceSprites, gateOpenSprites, hasShelter, hayCapacity, woodshedThreshold } from '../systems/construction'
+import { buildings, dwelling, dwellingPhase, fenceSprites, gateOpenSprites, camps, hayCapacity, woodshedThreshold } from '../systems/construction'
 import { elderApproach, elderLodges, elderPresent } from '../systems/elder'
 import { away, openMarket } from '../systems/market'
 import { damageAt } from '../systems/survival'
 import { Camera } from '../world/camera'
 import { boulders, buildingIds, buildingSites, bushes, elderPlace, entrance, fenceSites, fire, heroStart, home, isYardProp, mapSize, merchantPlace, mushrooms, orchard, plots, project, tent, trees, unproject, yardPropSlots, type BuildingId, type Point, type YardProp } from '../world/map'
 import { flame, plotArt, portrait, shadow } from './art'
-import { facing, groundCenter, nativeFacing } from './geometry'
+import { facing, groundCenter, nativeFacing, siteRadius, slopeScale } from './geometry'
 import type { SpriteLibrary, SpriteTexture } from './sprites'
 import type { SpriteKey } from './assetPaths'
 import { checkSlopeSize, generator, loadSlope, makeTerrain, SeasonalSlope, zoneLabels } from './terrain'
@@ -156,7 +156,7 @@ export class Scene {
     this.room = new InteriorView(library)
     const ground = new Container()
     this.season = season
-    this.objectScale = slope ? 1.4 : 1
+    this.objectScale = slope ? slopeScale : 1
     this.toWorld = slope
       ? ({ x, y }) => ({ x: x / mapSize * slope.width, y: y / mapSize * slope.height })
       : project
@@ -178,7 +178,7 @@ export class Scene {
     }
     this.world.addChild(ground, this.eveningShadows, this.atmosphere.back, this.markers, this.props, this.chips, this.swapMarkers)
     app.stage.addChild(this.world, this.atmosphere.root, this.room.root)
-    this.add('tent', tent, 80, 58)
+    this.add('tent', tent, 105, siteRadius('tent'))
     const hearth = this.add('fire', fire, 37 * fireScale, 28 * fireScale)
     this.flames.scale.set(fireScale)
     this.flames.y = -16 * fireScale
@@ -189,19 +189,19 @@ export class Scene {
     for (const [index, point] of mushrooms.entries()) this.add(mushroomId(index), point, 17, 10)
     this.add('orchard', orchard, 81, 43)
     for (const id of buildingIds) {
-      const height = isYardProp(id) ? yardHeight[id] ?? 45 : 81
-      this.add(id, buildingSites[id], height, isYardProp(id) ? 31 : 55)
+      const height = isYardProp(id) ? yardHeight[id] ?? 45 : id === 'gate' || id === 'bridge' ? 88 : 137
+      this.add(id, buildingSites[id], height, siteRadius(id))
     }
     for (const [index, site] of fenceSites.entries()) this.add(`fence-${index}`, site, 38, 39).clickable = false
     for (const plot of plots) this.add(plot.id, plot, 100, 30)
     for (const animal of animalViews) {
       this.add(animal.sprite, animal.center, animal.size, animal.size * .66)
     }
-    this.hero = this.add('hero', heroStart, 58, 19)
+    this.hero = this.add('hero', heroStart, 36, 15)
     this.visitor = this.add('guest', home, 46, 18)
-    this.elder = this.add('elder', elderPlace, 53, 19)
+    this.elder = this.add('elder', elderPlace, 35, 16)
     this.merchant = this.add('merchant', merchantPlace, 55, 19)
-    this.spouse = this.add('spouse', home, 56, 19)
+    this.spouse = this.add('spouse', home, 36, 16)
     container.append(app.canvas)
     app.canvas.setAttribute('aria-label', 'Ізометрична карта околиць ґражди')
     this.camera = new Camera(app.canvas, this.toWorld, slope)
@@ -232,7 +232,7 @@ export class Scene {
       if (furniture) {
         event.stopPropagation()
         onTarget(furniture)
-      }
+      } else onMove(this.room.local(event.global), false)
     })
   }
 
@@ -316,7 +316,7 @@ export class Scene {
     this.slope?.update(requested, dt, state, slopeFootprints(state))
     this.season = this.slope?.season ?? requested
     if (this.indoors) {
-      this.room.render(state, screen.width, screen.height, target, eventOpen)
+      this.room.render(state, screen.width, screen.height, target, eventOpen, speed ? dt : 0, moving)
       return
     }
     const { center, scale } = this.camera
@@ -399,7 +399,7 @@ export class Scene {
 
   private faceCamp(view: ObjectView) {
     view.direction = facing(view.direction, this.toWorld(fire).x - view.root.x)
-    view.offset.scale.x = view.native * view.direction
+    view.offset.scale.x = view.native * view.direction * Math.abs(view.offset.scale.x)
   }
 
   private drawMerchant() {
@@ -416,8 +416,8 @@ export class Scene {
 
   private renderProps(state: GameState, target: string | undefined) {
     const natureTint = seasonalTint[this.season]
-    this.nodes.get('tent')!.root.visible = !hasShelter(state.plots.cabin.stage)
-    if (this.nodes.get('tent')!.root.visible) this.drawSprite('tent', 'tent_military', natureTint, true)
+    this.nodes.get('tent')!.root.visible = state.camp !== 'packed'
+    if (state.camp !== 'packed') this.drawSprite('tent', camps[state.camp].sprite, natureTint, true)
     this.drawSprite('fire', 'campfire', undefined, true)
     for (const [index, stage] of state.trees.entries()) {
       const node = this.nodes.get(treeId(index))!
@@ -452,8 +452,9 @@ export class Scene {
       const { stage, readyAt } = state.plots[plot.id]
       const marked = target === plot.id
       node.matureTree = stage === 'tree'
-      node.height = node.matureTree ? 248 : stage === 'fortress' ? 128 : dwellingPhase(stage) ? 94 : stage === 'stump' ? 18 : stage === 'rocks' ? 27 : 54
-      node.width = stage === 'tree' ? 38 : stage === 'fortress' ? 95 : stage === 'stump' ? 15 : stage === 'rocks' ? 23 : 56
+      node.height = node.matureTree ? 248 : stage === 'fortress' ? 225 : dwellingPhase(stage) ? 236 : stage === 'stump' ? 18 : stage === 'rocks' ? 27 : 54
+      node.width = stage === 'tree' ? 38 : stage === 'stump' ? 15 : stage === 'rocks' ? 23
+        : siteRadius(plot.use, stage === 'fortress')
       if (dwellingPhase(stage)) this.drawSprite(plot.id, dwelling[stage].sprite, natureTint)
       else if (stage === 'tree') this.drawSprite(plot.id, treeAsset(plot.use === 'cabin' ? 0 : 3, this.season), natureTint)
       else if (stage === 'stump') this.drawSprite(plot.id, 'stump', natureTint)
@@ -467,7 +468,7 @@ export class Scene {
       const level = state.buildings[id]
       const node = this.nodes.get(id)!
       if (isYardProp(id)) node.place(this.toWorld(sitePosition(state, id)))
-      node.root.visible = level > 0 || target === id || state.hero.queue[0]?.target === id
+      node.root.visible = level > 0 || target === id || state.pausedWork.some(job => job.target === id) || state.hero.queue[0]?.target === id
       const phase = buildings[id].phases[level - 1]
       if (!phase) {
         node.draw('empty', clearPlot)
@@ -534,7 +535,8 @@ export class Scene {
 
   private preloadJob(state: GameState, target: string, action: string) {
     if (dwellingPhase(action)) this.library.get(dwelling[action].sprite)
-    else if (action === 'chop') this.library.get('stump')
+    else if (action === 'kurenFrame' || action === 'kuren') this.library.get(camps[action].sprite)
+    else if (action === 'chop' || action === 'chopGrove') this.library.get('stump')
     else if (action === 'plantApple') {
       this.library.get('apple_tree_blossom')
       this.library.get('apple_tree_empty')
@@ -610,7 +612,10 @@ export class Scene {
     const { x, y } = view.root
     const scale = view.worldScale
     const radius = view.groundWidth * (view.matureTree ? .28 : .54) * scale
-    this.markers.ellipse(x, y, radius, radius * .38).stroke({ color, width: 1.7 * scale, alpha })
+    const marker = view.id === 'cabin' || view.id === 'tent' || Object.hasOwn(buildings, view.id)
+      ? this.markers.poly([x - radius, y, x, y - radius * .32, x + radius, y, x, y + radius * .32])
+      : this.markers.ellipse(x, y, radius, radius * .38)
+    marker.stroke({ color, width: 1.7 * scale, alpha })
   }
 
   private animatePerson(view: ObjectView, previous: Point | undefined, goal: Point, dt: number, asset?: SpriteKey, work?: WorkMotion, waypoint?: Point) {
@@ -639,7 +644,8 @@ export class Scene {
     view.offset.x = work ? work.push * work.toward / (this.camera.scale * view.worldScale) : 0
     view.offset.y = walkCycle ? -Math.abs(Math.sin(time * 18)) * 3.5 : 0
     view.offset.rotation = work ? work.lean * work.toward : walkCycle ? Math.sin(time * 18) * .067 : 0
-    view.offset.scale.set(direction, walking || work ? 1 : 1 + .018 * Math.sin(time * 3))
+    const size = asset ? 1 : .78
+    view.offset.scale.set(direction * size, size * (walking || work ? 1 : 1 + .018 * Math.sin(time * 3)))
     return point
   }
 
@@ -656,16 +662,17 @@ export class Scene {
     this.workTime += dt
     const phase = (this.workTime / .62) % 1
     const strike = Math.sin(phase * Math.PI * 2)
-    const woodwork = job.action === 'chop' || job.action === 'split' || job.action === 'uproot'
+    const chopping = job.action === 'chop' || job.action === 'chopGrove'
+    const woodwork = chopping || job.action === 'split' || job.action === 'uproot'
     const impact = (phase - .25) * .62
     if (woodwork && impact >= 0 && impact < .28) {
       const cameraScale = this.camera.scale
-      if (job.action === 'chop' && impact < .15) {
+      if (chopping && impact < .15) {
         target.offset.x = Math.cos(impact * 72) * (1 - impact / .15) * 2.7 / (target.worldScale * cameraScale)
         this.shaking = target
       }
       const age = impact / .28
-      const cutHeight = job.action === 'chop' ? 19 : 10
+      const cutHeight = chopping ? 19 : 10
       for (let index = 0; index < 4; index++) {
         const x = target.root.x + ((index - 1.5) * 2 - toward * age * (7 + index * 4)) / cameraScale
         const y = target.root.y - (cutHeight + Math.sin(age * Math.PI) * (4 + index * 3)) / cameraScale

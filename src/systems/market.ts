@@ -44,7 +44,7 @@ const merchantStock = {
 
 export function offersAt(state: GameState, source: MarketSource): MarketGood[] {
   return source === 'fair' ? marketGoods
-    : ['salt', 'nails', 'stone', 'flour', 'cheese', 'honey', 'wool', 'lizhnyk', ...merchantStock[seasonAt(state.hours)]]
+    : ['logs', 'salt', 'nails', 'stone', 'flour', 'cheese', 'honey', 'wool', 'lizhnyk', ...merchantStock[seasonAt(state.hours)]]
 }
 
 export function openMarket(state: GameState, source: MarketSource) {

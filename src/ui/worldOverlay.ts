@@ -1,22 +1,22 @@
 import type { Scene } from '../render/scene'
 import type { GameState } from '../core/state'
-import { actions } from '../systems/actions'
-import { buildings, construction } from '../systems/construction'
+import { actions, resumable } from '../systems/actions'
+import { buildings } from '../systems/construction'
 import { buildingIds } from '../world/map'
 
-export const visitors = { elder: 'Дід Петро', merchant: 'Купець', guest: 'Петро Бойчук' }
+export const visitors = { elder: 'Старий-наставник', merchant: 'Купець', guest: 'Петро Бойчук' }
 const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(n, max))
 const cabinStages = ['hutSite', 'hutFooting', 'foundation', 'walls', 'rafters']
 
 function progress(state: GameState, id: string) {
-  const job = state.hero.queue[0]
-  if (job?.target === id && Object.hasOwn(construction, job.action)) {
+  const job = state.hero.queue.find(q => q.target === id && resumable(q.action)) ?? state.pausedWork.find(q => q.target === id)
+  if (job?.target === id && resumable(job.action)) {
     const fraction = job.progress / actions[job.action].hours
     return job.progress ? `Робота · ${Math.floor(100 * fraction)}%` : 'Будівництво · 0%'
   }
+  if (id === 'tent' && state.camp === 'kurenFrame') return 'Курінь · 1/2'
   if (id === 'cabin') {
     const stage = state.plots.cabin.stage
-    if (stage === 'kurenFrame') return 'Курінь · 1/2'
     const index = cabinStages.indexOf(stage)
     if (index >= 0) return `Колиба · ${index + 1}/6`
     return
@@ -52,7 +52,7 @@ export class WorldOverlay {
       root.append(label)
       this.labels.set(id, label)
     }
-    for (const id of ['cabin', ...buildingIds]) {
+    for (const id of ['tent', 'cabin', 'garden', ...buildingIds]) {
       const label = document.createElement('span')
       label.className = 'world-label stage-progress'
       label.dataset.progress = id

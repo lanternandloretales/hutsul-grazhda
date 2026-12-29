@@ -5,7 +5,7 @@ import { createServer, preview } from 'vite'
 const address = { host: '127.0.0.1', port: 5194 }
 const server = process.env.GAME_PREVIEW
   ? await preview({ preview: address })
-  : await (await createServer({ server: address })).listen()
+  : await (await createServer({ server: { ...address, hmr: false } })).listen()
 let browser
 try {
   browser = await chromium.launch({
@@ -28,7 +28,7 @@ try {
   const time = loc('[data-time]')
   const running = async n => {
     await active(n)
-    await expect(time).not.toHaveText(await time.innerText())
+    await expect(time).not.toHaveText(await time.innerText(), { timeout: 18000 })
   }
   const snap = async name => {
     if (process.env.GAME_SCREENSHOTS) await page.screenshot({ path: `node_modules/${name}.jpg` })
@@ -84,6 +84,9 @@ try {
   await expect.poll(peak).toBeGreaterThan(.0001)
   await speed(0)
   await snap('camp')
+  await click('[data-need=satiety]')
+  await expect(loc('.tooltip')).toContainText('Борошно')
+  await escape()
   await click('.world-label[data-converse=elder]')
   await expect(guest).toContainText('каркас')
   await escape()
@@ -138,7 +141,7 @@ try {
   await click('[data-menu=store]')
   await click('[data-empty-slots]')
   const icons = loc('.inventory-grid [data-art]')
-  await expect(icons).toHaveCount(Object.keys(fresh.stock).length * 2)
+  await expect(icons).toHaveCount(Object.keys(fresh.stock).length * 2 - 4)
   await expect.poll(() => icons.evaluateAll(images => images.every(img => img.naturalWidth > 0)), { timeout: 60000 }).toBe(true)
   await escape()
   await click('[data-hero]')
@@ -156,6 +159,8 @@ try {
   late.elder.introduced = late.elder.endorsed = true
   late.plots.cabin.stage = 'roof'
   late.stock.logs = 16
+  late.stock.bread = 2
+  late.hero.needs.satiety = 41
   late.market.merchantUntil = late.hours + 72
   late.wildlifeEncounter = { kind: 'forestDeer' }
   late.community.pending = [{ id: 'boundary1', key: 'saga' }]
@@ -176,10 +181,30 @@ try {
   await expect(loc('[data-action=upgradeTable]')).toBeVisible({ timeout: 25000 })
   await speed(0)
   await snap('room')
-  await page.mouse.click(535, 385)
+  await speed(4)
+  await page.mouse.click(500, 400)
   await expect(loc('[data-table]')).toBeVisible()
-  await click('[data-outside]')
+  await speed(0)
+  await click('[data-table]')
+  await expect(loc('[data-action=eat]')).toContainText('−1 Хліб і банош · залишиться 1')
+  await click('[data-action=eat]')
+  await speed(4)
+  await expect(loc('[data-food]')).toHaveText('1')
+  await expect(loc('[data-toast]')).toContainText('Ситість +34')
+  await speed(0)
+  await escape()
+  // Walk on bare floor first, then use the door drawn on the right wall.
+  await page.mouse.click(780, 379)
+  await speed(4)
+  await page.waitForTimeout(850)
+  await speed(0)
+  const floorPosition = (await saved()).room.position
+  assert.ok(floorPosition.x > 465 && floorPosition.x < 500)
+  await page.mouse.click(893, 285)
+  await expect(loc('[data-outside]')).toBeVisible()
+  await speed(4)
   await expect(loc('[data-outside]')).toBeHidden()
+  await speed(0)
   await snap('yard')
   await click('[data-menu=travel]')
   await click('[data-merchant]')
@@ -245,7 +270,8 @@ try {
   await expect(guest).toContainText('каркас')
   await escape()
   await focusHero()
-  await page.mouse.click(606, 493)
+  await click('[data-menu=build]')
+  await click('[data-site=tent]')
   await expect(loc('[data-action=kurenFrame]')).toBeDisabled()
   await expect(loc('.world-card')).toContainText('Бракує: 2 колоди')
   await click('[data-locate=logs]')
@@ -263,29 +289,30 @@ try {
   await speed(0)
   await expect(loc('[data-fuel]')).toHaveText('4')
   await click('[data-menu=build]')
-  await click('[data-site=cabin]')
+  await click('[data-site=tent]')
   await expect(loc('.world-card')).toContainText('3 / 2')
   await click('[data-action=kurenFrame]')
   await speed(4)
   await expect(loc('[data-action=kuren]')).toBeEnabled({ timeout: 22000 })
   await speed(0)
-  await expect(loc('[data-progress=cabin]')).toContainText('1/2')
+  await expect(loc('[data-progress=tent]')).toContainText('1/2')
   await snap('frame')
   await click('[data-action=kuren]')
   await speed(4)
-  await expect(loc('[data-action=hutSite]')).toBeVisible({ timeout: 22000 })
+  await expect(loc('.world-card')).toContainText('Лісовий курінь', { timeout: 22000 })
   await speed(0)
   await expect(loc('[data-fuel]')).toHaveText('2')
   await snap('shelter')
   await page.mouse.click(320, 483)
   await expect(loc('.world-card')).toBeHidden()
-  await page.mouse.dblclick(805, 501)
+  // Camera is centered on the shelter, independent of the hero’s approach path.
+  await page.mouse.dblclick(827, 512)
   await expect(loc('[data-queue]')).toContainText('Прибрати валуни')
   await click('[data-cancel="0"]')
   await escape()
   await page.setViewportSize({ width: 844, height: 390 })
   await click('[data-menu=build]')
-  await click('[data-site=cabin]')
+  await click('[data-site=tent]')
   const card = loc('.world-card')
   await expect(card).toBeVisible()
   await page.waitForTimeout(350)

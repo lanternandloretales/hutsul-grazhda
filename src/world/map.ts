@@ -1,7 +1,13 @@
 export interface Point { x: number; y: number }
 export interface Plot extends Point { id: string; name: string; use: 'cabin' | 'garden' }
-export type PlotStage = 'tree' | 'stump' | 'rocks' | 'empty' | 'kurenFrame' | 'kuren' | 'hutSite' | 'hutFooting'
+export type PlotStage = 'tree' | 'stump' | 'rocks' | 'empty' | 'hutSite' | 'hutFooting'
   | 'foundation' | 'walls' | 'rafters' | 'roof' | 'fortress' | 'tilled' | 'sown'
+
+// Center lines traced from the seasonal backgrounds, in percent.
+export const trails = [
+  [[15, 29], [22, 33], [30, 43], [41, 51], [49, 56], [61, 66], [72, 76], [79, 81]],
+  [[60, 23], [53, 27], [46, 34], [48, 37], [54, 43], [52, 52], [46, 56], [35, 65], [24, 75], [24, 84], [30, 93]],
+] as const
 
 export const mapSize = 42
 export const tileWidth = 72
@@ -9,7 +15,7 @@ export const tileHeight = tileWidth / Math.sqrt(3)
 const atPercent = (x: number, y: number): Point => ({ x: x * mapSize / 100, y: y * mapSize / 100 })
 export const home = atPercent(45, 55.5)
 export const heroStart = atPercent(51, 55.3)
-export const tent = atPercent(42.5, 54)
+export const tent = atPercent(40.5, 54)
 export const fire = atPercent(47.1, 55.3)
 export const bridge = atPercent(81.5, 79)
 export const bridgeRow = bridge.y
@@ -21,8 +27,8 @@ export const merchantPlace = atPercent(50, 50.8)
 export const forest = atPercent(19, 21)
 export const meadow = atPercent(53, 32)
 export const plots: Plot[] = [
-  { id: 'cabin', name: 'Головне житло', use: 'cabin', ...atPercent(46, 68) },
-  { id: 'garden', name: 'Город', use: 'garden', ...atPercent(49, 80) },
+  { id: 'cabin', name: 'Головне житло', use: 'cabin', ...atPercent(43, 79) },
+  { id: 'garden', name: 'Город', use: 'garden', ...atPercent(52, 89) },
 ]
 export const trees: Point[] = [
   // Keep the original tree IDs for saved stumps and orders.
@@ -34,47 +40,48 @@ export const trees: Point[] = [
   atPercent(30, 22), atPercent(38.9, 22.8), atPercent(48.8, 19.2),
   atPercent(20, 15.5), atPercent(46.1, 17.5),
 ]
+export const groveIndices = [5, 11, 15]
 export const initialTreeCount = 18
 export const bushes: Point[] = [
-  atPercent(11, 59), atPercent(19, 53), atPercent(79, 49),
+  atPercent(11, 59), atPercent(19, 53), atPercent(83, 53),
   atPercent(22, 77), atPercent(56, 26), atPercent(72, 37),
 ]
 export const boulders = [atPercent(54, 70), atPercent(52, 63)]
 // Shaded ground on the painted western and upper forest margins.
 export const mushrooms = [atPercent(7, 37), atPercent(17.5, 22), atPercent(40, 16)]
-export const orchard = atPercent(35, 82)
+export const orchard = atPercent(29, 84)
 export const fenceSites = [atPercent(56, 74.5), atPercent(59, 74.8), atPercent(66, 75.3), atPercent(69, 75.6)]
 
 export const buildingSites = {
   bridge,
-  well: atPercent(69, 51),
-  cellar: atPercent(23.5, 64),
-  komora: atPercent(37.5, 37.5),
-  woodshed: atPercent(33.5, 55),
-  haystack: atPercent(68, 42),
-  apiary: atPercent(17, 67),
-  stable: atPercent(61, 44),
+  well: atPercent(77, 51),
+  cellar: atPercent(24, 61),
+  komora: atPercent(31, 34),
+  woodshed: atPercent(37, 42),
+  haystack: atPercent(70, 41),
+  apiary: atPercent(15, 66),
+  stable: atPercent(60, 44),
   coop: atPercent(61.5, 57),
-  smokehouse: atPercent(37, 73),
-  carpentry: atPercent(41, 44),
-  dairy: atPercent(52, 34),
-  forge: atPercent(66, 61),
-  banya: atPercent(72, 66),
+  smokehouse: atPercent(28.5, 51),
+  carpentry: atPercent(40, 36),
+  dairy: atPercent(60, 30),
+  forge: atPercent(71, 59),
+  banya: atPercent(78, 66),
   gate: atPercent(62, 75),
   kennel: atPercent(69, 69.5),
-  shrine: atPercent(42, 81),
-  mill: atPercent(56.5, 52),
-  cart: atPercent(55.4, 83),
-  chopping: atPercent(39.5, 64),
+  shrine: atPercent(35, 89),
+  mill: atPercent(55.5, 52),
+  cart: atPercent(60, 85),
+  chopping: atPercent(37, 68),
   bench: atPercent(52.5, 65),
-  barrel: atPercent(26, 54),
+  barrel: atPercent(23, 48),
 }
 export type BuildingId = keyof typeof buildingSites
 export const buildingIds = Object.keys(buildingSites) as BuildingId[]
 
 export const yardProps = ['kennel', 'shrine', 'mill', 'cart', 'chopping', 'bench', 'barrel'] as const
 export type YardProp = typeof yardProps[number]
-export const yardPropSlots = [...yardProps.map(id => buildingSites[id]), atPercent(57, 47)]
+export const yardPropSlots = [...yardProps.map(id => buildingSites[id]), atPercent(64, 49)]
 export const defaultYardSlots = (): (YardProp | null)[] => [...yardProps, null]
 export function isYardProp(id: string): id is YardProp {
   return yardProps.some(prop => prop === id)

@@ -1,13 +1,19 @@
 import type { GameState } from '../core/state'
-import { transfer } from '../entities/inventory'
+import { goods, nutrition, transfer, type Meal } from '../entities/inventory'
 import { seasonKey } from '../core/calendar'
 import { writeChronicle } from '../core/chronicle'
-import { actionPrice, boulderIndex, bushIndex, food, fuel, getCost, harvestYield, mushroomIndex, treeIndex, type ActionKey } from './actions'
+import { actionPrice, boulderIndex, bushIndex, cookedMeals, food, healAmount, fuel, getCost, harvestYield, mushroomIndex, treeIndex, type ActionKey } from './actions'
 import { isLivestockAction } from './animals'
 import { buildings, dwelling, dwellingPhase } from './construction'
 import { finishFurnishing, isFurnishingAction } from './interior'
 import type { BuildingId } from '../world/map'
 import { damageAt, type RepairSite } from './survival'
+
+function eatMeal(state: GameState, amount: number, used: string) {
+  const gain = Math.min(amount, 100 - state.hero.needs.satiety)
+  state.hero.needs.satiety += gain
+  return used + ' · Ситість +' + Math.round(gain) + '%'
+}
 
 export function stoke(state: GameState) {
   const kind = fuel(state)
@@ -18,12 +24,17 @@ export function stoke(state: GameState) {
   return `Вогнище · −1 Дрова · +${duration} год тепла`
 }
 
-export function finish(state: GameState, id: string, key: ActionKey) {
+export function finish(state: GameState, id: string, key: ActionKey, meal?: Meal) {
   const plot = state.plots[id]
   transfer(state.stock, getCost(key), -1)
   state.money -= actionPrice(key)
   if (isLivestockAction(key)) {
     state.livestock[key] = state.hours
+    return
+  }
+  if (key === 'kurenFrame' || key === 'kuren') {
+    state.camp = key
+    if (key === 'kuren') writeChronicle(state, 'Військовий намет утеплено. Готовий лісовий курінь.')
     return
   }
   if (plot && dwellingPhase(key)) {
@@ -45,6 +56,8 @@ export function finish(state: GameState, id: string, key: ActionKey) {
   transfer(state.stock, harvestYield(state, id, key))
   const carpathian = state.family.spouseType === 'carpathian' ? 1 : 0
   switch (key) {
+    case 'packTent': state.camp = 'packed'; return 'Прихисток розібрано · +1 намет у коморі.'
+    case 'chopGrove':
     case 'chop':
       if (plot) plot.stage = 'stump'
       else state.trees[treeIndex(id)] = 'stump'
@@ -72,13 +85,20 @@ export function finish(state: GameState, id: string, key: ActionKey) {
       break
     case 'fuel': return stoke(state)
     case 'eat': {
-      const kind = food(state, id)
-      if (!kind) break
+      const kind = meal ?? food(state, id)
+      if (!kind || !state.stock[kind]) break
       state.stock[kind]--
-      state.hero.needs.satiety += kind === 'berries' ? 13 : 23
-      break
+      if (!food(state, 'table')) state.tableSet = false
+      return eatMeal(state, nutrition[kind], '−1 ' + goods[kind] + ' · залишилось ' + state.stock[kind])
     }
-    case 'heal': state.hero.needs.health += 22; break
+    case 'cookEggs': case 'cookMushrooms': case 'cookPotatoes':
+      return eatMeal(state, cookedMeals[key], Object.entries(getCost(key)).map(([name, count]) =>
+        '−' + count + ' ' + goods[name as keyof typeof goods]).join(', '))
+    case 'heal': {
+      const amount = healAmount(state)
+      state.hero.needs.health += amount
+      return '−1 Трави · Здоров’я +' + Math.round(amount) + '%'
+    }
     case 'till': plot.stage = 'tilled'; break
     case 'sow':
       plot.stage = 'sown'
@@ -110,7 +130,6 @@ export function finish(state: GameState, id: string, key: ActionKey) {
       }
       break
     }
-    case 'bake': state.stock.bread += 2; break
     case 'spin': state.stock.yarn += 2; break
     case 'weave':
       state.stock.lizhnyk += 1 + carpathian
@@ -141,9 +160,7 @@ export function finish(state: GameState, id: string, key: ActionKey) {
       state.stock.smokedMeat += 3
       state.survival.smokeHours = 3
       break
-    case 'sawBoards': state.stock.boards += 3; break
     case 'makeTools':
-      state.stock.tools++
       state.furnishings.gear = 1
       state.survival.forgeHours = 3
       break

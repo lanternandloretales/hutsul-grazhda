@@ -2,15 +2,10 @@ import { CanvasSource, Container, Graphics, Sprite, Texture } from 'pixi.js'
 import type { Season } from '../core/calendar'
 import type { GameState } from '../core/state'
 import { sitePosition } from '../systems/actions'
-import { dwellingPhase, hasShelter } from '../systems/construction'
-import { boulders, buildingIds, fire, isYardProp, mapSize, plots, tent, trees, type Point } from '../world/map'
+import { dwellingPhase } from '../systems/construction'
+import { boulders, buildingIds, fire, isYardProp, mapSize, plots, tent, trails, trees, type Point } from '../world/map'
 import { generator } from './terrain'
 
-// Percent coordinates traced on the painted map. Each trail is sampled along both edges.
-const trails = [
-  [[15, 29], [22, 33], [30, 43], [41, 51], [49, 56], [61, 66], [72, 76], [79, 81]],
-  [[60, 23], [53, 27], [46, 34], [48, 37], [54, 43], [52, 52], [46, 56], [35, 65], [24, 75], [24, 84], [30, 93]],
-] as const
 const rapids = [
   { x: 85, y: 40, dx: 1.8, dy: 4.6 },
   { x: 91.5, y: 60, dx: -2.6, dy: 6.8 },
@@ -31,7 +26,7 @@ function channelAt(y: number) {
 type Kind = 'trail' | 'slope' | 'litter'
 type Patch = Point & { kind: Kind; seed: number }
 export function slopeFootprints(state: GameState) {
-  return [state.plots.cabin.stage, state.plots.garden.stage, state.yardPropSlots.join(),
+  return [state.camp, state.plots.cabin.stage, state.plots.garden.stage, state.yardPropSlots.join(),
     ...buildingIds.map(id => Number(state.buildings[id] > 0))].join('|')
 }
 
@@ -232,11 +227,11 @@ export class SlopeClutter {
       ctx.fill()
     }
     erase(fire, 25, 10)
-    if (!hasShelter(cabin)) erase(tent, 63, 24, -8)
-    if (dwellingPhase(cabin)) erase(plots[0], cabin === 'fortress' ? 127 : 77, cabin === 'fortress' ? 42 : 30, -9)
+    if (state.camp !== 'packed') erase(tent, 88, 32, -8)
+    if (dwellingPhase(cabin)) erase(plots[0], cabin === 'fortress' ? 231 : 190, cabin === 'fortress' ? 76 : 65, -9)
     if (garden === 'tilled' || garden === 'sown') erase(plots[1], 82, 34, -12)
     for (const id of buildingIds) {
-      if (state.buildings[id]) erase(sitePosition(state, id), isYardProp(id) ? 39 : 74, id === 'bridge' ? 38 : 26, -7)
+      if (state.buildings[id]) erase(sitePosition(state, id), isYardProp(id) ? 39 : 107, id === 'bridge' ? 38 : 40, -7)
     }
     ctx.globalCompositeOperation = 'source-over'
     this.source.update()

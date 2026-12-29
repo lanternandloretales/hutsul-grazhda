@@ -18,14 +18,19 @@ export const newGoods = ['cheese', 'honey', 'eggs', 'milk', 'driedApples', 'brea
 export const startingGoods: Inventory = {
   logs: 0, wood: 2, stone: 0, rope: 4,
   flour: 8, berries: 0, herbs: 0, potato: 0, seed: 2, nails: 8, salt: 1,
-  axe: 1, tinderbox: 1, tent: 1,
+  axe: 1, tinderbox: 1, tent: 0,
   mushrooms: 0, apples: 0, hay: 0, water: 0,
   cheese: 0, honey: 0, eggs: 0, milk: 0, driedApples: 0, bread: 0, smokedMeat: 0,
   wool: 0, yarn: 0, corn: 0, linen: 0, lizhnyk: 0, leather: 0, tools: 0, tiles: 0,
   meat: 0, boards: 0, budz: 0, vegetables: 0,
 }
 export const tableFoods = ['bread', 'milk', 'cheese', 'honey', 'smokedMeat'] as const
-export const edibleGoods = ['berries', 'mushrooms', 'apples', 'potato', 'vegetables', 'flour', ...tableFoods, 'eggs', 'driedApples', 'budz'] as const
+export const edibleGoods = [...tableFoods, 'berries', 'apples', 'vegetables', 'driedApples', 'budz'] as const
+export type Meal = typeof edibleGoods[number]
+export const nutrition: Record<Meal, number> = {
+  bread: 34, milk: 16, cheese: 27, honey: 18, smokedMeat: 32, berries: 13,
+  apples: 14, vegetables: 15, driedApples: 19, budz: 25,
+}
 export const foodCount = (stock: Inventory) => edibleGoods.reduce((sum, key) => sum + stock[key], 0)
 export const has = (stock: Inventory, cost: Supplies) => (Object.keys(cost) as Good[]).every(key => stock[key] >= cost[key]!)
 export function transfer(stock: Inventory, amount: Supplies, sign = 1) {

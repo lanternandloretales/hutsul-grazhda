@@ -1,13 +1,16 @@
 import { heroStart, type Point } from '../world/map'
+import type { Meal } from './inventory'
 import type { ActionKey } from '../systems/actions'
 
-export const needs = { satiety: 'Ситість', warmth: 'Тепло', rest: 'Втома', health: 'Здоров’я' }
+export const needs = { satiety: 'Ситість', warmth: 'Тепло', rest: 'Бадьорість', health: 'Здоров’я' }
 export type Need = keyof typeof needs
 export interface Order {
   action: ActionKey
   target: string
   progress: number
   automatic: boolean
+  meal?: Meal
+  sleepStart?: { rest: number; warmth: number }
 }
 export interface Person {
   name: string

@@ -57,7 +57,7 @@ export function availableElderVisit(state: GameState): ElderVisit | undefined {
   if (year >= 4 && elder.decisionYear < year && ['alone', 'distance'].includes(elder.home)) return 'request'
   if (year !== 1) return
   if (!elder.coldAdvice && (seasonAt(state.hours) === 'Осінь' || seasonAt(state.hours + 168) === 'Зима')) return 'cold'
-  if (!elder.helped && (state.stock.salt === 0 || foodCount(state.stock) <= 2)) return 'help'
+  if (!elder.helped && (state.stock.salt === 0 || foodCount(state.stock) + state.stock.flour <= 2)) return 'help'
   if (!elder.rainAdvice && weatherAt(state.hours + 9) === 'rain') return 'rain'
 }
 
@@ -108,7 +108,7 @@ const winterStores = { wood: 3, flour: 2 }
 export function elderCard(state: GameState, compromise = false): { text: string; choices: { id: string; label: string; disabled?: boolean; hint?: string }[] } {
   const { visit, helped, home, taughtChildren } = state.elder
   switch (visit) {
-    case 'intro': return { text: '«Здоров будь, вояче! А пам’ятаєш, як ми з тобою стрілися дорогою з села? От і та вільна поляна, про яку я тобі казав. Тут, на Верховині, високо над селом, ні панщина, ні податки не дістануть. Добре місце почати життя по службі.\n\nДо вечірнього холоду нарубай дров і колод. Ватру бережи. З колод постав курінь, на покриття відклади дві одиниці дров, а там і за зруб візьмемося».',
+    case 'intro': return { text: '«Здоров будь, вояче! А пам’ятаєш, як ми з тобою стрілися дорогою з села? От і та вільна поляна, про яку я тобі казав. Тут, на Верховині, високо над селом, ні панщина, ні податки не дістануть. Добре місце почати життя по службі.\n\nДо вечірнього холоду нарубай дров і колод. Ватру бережи. З двох колод постав каркас навколо намету, на покриття відклади дві одиниці дров, а там і за зруб візьмемося».',
       choices: [{ id: 'listen', label: 'Подякувати за пораду' }] }
     case 'rain': return { text: '«Хмара за Чорногорою важка. До зливи підтягни розтяжки й забери борошно під накриття».',
       choices: [{ id: 'listen', label: 'Запам’ятати пораду про зливу' }] }
@@ -134,7 +134,7 @@ export function elderCard(state: GameState, compromise = false): { text: string;
       ] }
   }
   if (state.hours < state.elder.adviceUntil) return {
-    text: '«Торкнися смереки й обери „Рубати“. З двох колод постав каркас куреня, а на покрівлю відклади дві одиниці дров. Лишиться колода — постав її для рубання. На ній і наколеш дров».',
+    text: '«Торкнися смереки й обери „Рубати“. З двох колод постав каркас куреня на місці намету, а на покрівлю відклади дві одиниці дров. Лишиться колода — постав її для рубання. На ній і наколеш дров. Води набери біля кладки праворуч. Звариш на вогні банош із двох мірок борошна та відра води».',
     choices: [],
   }
   return { text: home === 'winter' ? '«Дякую, що дав місце біля печі. Як стежки відтануть, піду до своєї хати».'

@@ -8,16 +8,16 @@ function work(name: string, hours: number, cost: Supplies = {}) {
 }
 
 export const construction = {
-  kurenFrame: work('Поставити каркас куреня', 2, { logs: 2 }),
-  kuren: work('Вкрити курінь', 2, { wood: 2 }),
-  hutSite: work('Розмітити колибу', 1),
-  hutFooting: work('Підготувати основу колиби', 2, { stone: 2 }),
-  foundation: work('Викласти фундамент', 4, { stone: 8 }),
-  walls: work('Звести зруб', 4, { logs: 8 }),
-  rafters: work('Поставити крокви', 4, { logs: 4, rope: 4 }),
-  roof: work('Вкрити дах', 4, { logs: 4 }),
-  upgradeHouse: work('Розбудувати хату', 5, { logs: 8, stone: 4, nails: 2 }),
-  fortress: work('Замкнути двір ґражди', 8, { logs: 16, stone: 10, nails: 4 }),
+  kurenFrame: work('Поставити каркас навколо намету', 3, { logs: 2 }),
+  kuren: work('Утеплити й укрити курінь', 4, { wood: 2 }),
+  hutSite: work('Розмітити колибу', 5, { logs: 2 }),
+  hutFooting: work('Підготувати основу колиби', 9, { stone: 2, logs: 2 }),
+  foundation: work('Викласти фундамент', 14, { stone: 8 }),
+  walls: work('Звести зруб', 22, { logs: 16 }),
+  rafters: work('Поставити крокви', 13, { logs: 6, rope: 4 }),
+  roof: work('Вкрити дах', 15, { logs: 6, nails: 4 }),
+  upgradeHouse: work('Розширити хату й настелити підлогу', 32, { logs: 12, boards: 9, stone: 6, nails: 4 }),
+  fortress: work('Замкнути двір ґражди', 84, { logs: 36, boards: 18, stone: 18, nails: 12, tools: 2 }),
   buildBridge: work('Покласти кладку', 2, { logs: 2 }),
   wellStart: work('Поставити криницю-журавель', 3, { stone: 5 }),
   wellFinish: work('Накрити криницю', 3, { logs: 3 }),
@@ -55,8 +55,6 @@ export type BuildAction = keyof typeof construction
 export type DwellingPhase = Extract<BuildAction, PlotStage>
 
 export const dwelling: Record<DwellingPhase, { sprite: SpriteKey; label: string; next?: DwellingPhase }> = {
-  kurenFrame: { sprite: 'kuren_stage_1', label: 'Курінь · каркас (етап 1/2)', next: 'kuren' },
-  kuren: { sprite: 'kuren_stage_2', label: 'Лісовий курінь', next: 'hutSite' },
   hutSite: { sprite: 'hut_stage_0a', label: 'Колиба · 1 / 6 · Розмітка', next: 'hutFooting' },
   hutFooting: { sprite: 'hut_stage_0b', label: 'Колиба · 2 / 6 · Основа', next: 'foundation' },
   foundation: { sprite: 'hut_stage_1', label: 'Колиба · 3 / 6 · Фундамент', next: 'walls' },
@@ -70,9 +68,11 @@ export function dwellingPhase(stage: string): stage is DwellingPhase {
   return Object.hasOwn(dwelling, stage)
 }
 
-export function hasShelter(stage: PlotStage) {
-  return dwellingPhase(stage) && stage !== 'kurenFrame'
-}
+export const camps = {
+  tent: { sprite: 'tent_military', label: 'Військовий намет', next: 'kurenFrame' },
+  kurenFrame: { sprite: 'kuren_stage_1', label: 'Курінь · каркас 1/2', next: 'kuren' },
+  kuren: { sprite: 'kuren_stage_2', label: 'Лісовий курінь', next: undefined },
+} as const
 
 export function hasInterior(stage: PlotStage) {
   return stage === 'roof' || stage === 'fortress'
@@ -121,34 +121,66 @@ export const buildings: Record<BuildingId, { name: string; phases: BuildingPhase
 }
 
 export const buildingStages = [
-  ['kurenFrame', 'kuren', 'buildBridge', 'buildChopping', 'dryingRack', 'gateStart'],
-  ['hutSite', 'hutFooting', 'foundation', 'walls', 'rafters', 'roof', 'garden', 'buildWoodshed',
-    'cellarStart', 'cellarFinish', 'wellStart', 'buildBarrel', 'buildBench', 'stableStart', 'stablePen', 'buildHaystack', 'buildKennel'],
-  ['upgradeHouse', 'wellFinish', 'buildKomora', 'buildCoop', 'apiaryStart', 'apiaryExpand', 'buildCarpentry',
-    'buildMill', 'buildCart', 'smokehouseStart', 'smokehouseFinish', 'gateUpgrade', 'buildShrine'],
-  ['fortress', 'gateFinish', 'stableBarn', 'buildDairy', 'buildForge', 'buildBanya'],
+  ['kurenFrame', 'kuren', 'hutSite', 'hutFooting', 'foundation', 'walls', 'rafters', 'roof', 'buildBridge', 'buildChopping'],
+  ['garden', 'buildWoodshed', 'buildBarrel'],
+  ['wellStart', 'buildCarpentry', 'cellarStart'],
+  ['buildKomora', 'cellarFinish', 'gateStart'],
+  ['upgradeHouse', 'stableStart', 'stablePen', 'buildHaystack', 'buildCoop', 'buildKennel', 'buildMill', 'dryingRack', 'buildBench'],
+  ['wellFinish', 'gateUpgrade', 'apiaryStart', 'apiaryExpand', 'smokehouseStart', 'smokehouseFinish', 'buildShrine'],
+  ['gateFinish', 'stableBarn', 'buildDairy', 'buildForge', 'buildCart', 'buildBanya'],
+  ['fortress'],
 ] as const satisfies readonly (readonly (BuildAction | 'garden')[])[]
 
 export function buildingStage(state: GameState) {
   const stage = state.plots.cabin.stage
-  if (stage === 'fortress' || (hasInterior(stage) && (state.houseLevel === 2 || state.family.spouse))) return 3
-  if (stage === 'roof') return 2
-  if (hasShelter(stage)) return 1
-  return 0
+  const b = state.buildings
+  if (stage === 'fortress') return 7
+  if (hasInterior(stage)) {
+    if (state.houseLevel === 2) {
+      if (b.gate < 2 || b.stable < 2 || !b.komora || !b.carpentry || !b.woodshed) return 5
+      return b.gate === 3 && b.stable === 3 && b.well === 2 && b.cellar === 2 && b.forge ? 7 : 6
+    }
+    return b.komora && b.carpentry && b.woodshed ? 4 : 3
+  }
+  if (['foundation', 'walls', 'rafters'].includes(stage)) return 2
+  return state.camp === 'kuren' || stage === 'hutFooting' ? 1 : 0
 }
 
 export const stageHints = [
-  '', 'Відкриється після побудови куреня', 'Відкриється після завершення хати',
-  'Відкриється після розбудови хати або весілля',
+  '', 'Утепліть курінь або підготуйте основу колиби.',
+  'Викладіть фундамент колиби.', 'Завершіть дах колиби.',
+  'Збудуйте дровітню, комору й столярний верстат.',
+  'Розширте хату до світлиці.',
+  'Накрийте кошару, зміцніть ворота до 2/3. Потрібні комора, дровітня й верстат.',
+  'Завершіть браму, стайню, криницю, льох і кузню.',
 ]
 
 export function constructionLock(state: GameState, action: BuildAction | 'garden') {
   const required = buildingStages.findIndex((stage: readonly string[]) => stage.includes(action))
-  if (required > buildingStage(state)) return stageHints[required]
+  const current = buildingStage(state)
+  if (required > current) return stageHints[current + 1]
   if (action === 'buildHaystack' && state.buildings.stable < 2) return 'Спершу накрийте кошару.'
   if (action === 'buildDairy' && state.livestock.buyCow === undefined && state.livestock.buySheep === undefined) {
     return 'Потрібна корова або вівця.'
   }
+}
+
+export function buildMenu(state: GameState) {
+  const available: BuildingId[] = []
+  const hints: { name: string; hint: string; stage: number }[] = []
+  const stage = buildingStage(state)
+  for (const id of Object.keys(buildings) as BuildingId[]) {
+    const building = buildings[id]
+    const next = building.phases[state.buildings[id]]
+    if (!next) continue
+    const lock = constructionLock(state, next.action)
+    if (!lock) available.push(id)
+    else {
+      const required = buildingStages.findIndex((row: readonly string[]) => row.includes(next.action))
+      if (required <= stage + 1) hints.push({ name: construction[next.action].name, hint: lock, stage: required })
+    }
+  }
+  return { available, hints: hints.sort((a, b) => a.stage - b.stage).slice(0, 2) }
 }
 
 export const gateOpenSprites = ['fence_gate_lvl1_open', 'fence_gate_lvl2_open', 'gate_fence_open'] as const
