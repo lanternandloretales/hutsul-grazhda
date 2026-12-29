@@ -152,7 +152,6 @@ export const spritePaths = {
   item_apples_fresh: 'items/apples_fresh.png',
   item_axe: 'items/axe.png',
   item_bilberries: 'items/bilberries.png',
-  item_brushwood: 'items/brushwood.png',
   item_corn: 'items/corn.png',
   item_flint_steel: 'items/flint_steel.png',
   item_herbs: 'items/herbs.png',

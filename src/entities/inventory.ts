@@ -1,5 +1,5 @@
 export const goods = {
-  logs: 'Колоди', brush: 'Хмиз', wood: 'Дрова',
+  logs: 'Колоди', wood: 'Дрова',
   stone: 'Камінь', rope: 'Мотузка', flour: 'Кукурудзяне борошно', berries: 'Афини',
   herbs: 'Трави', potato: 'Бульба', seed: 'Садивна бульба', nails: 'Цвяхи', salt: 'Сіль',
   axe: 'Сокира', tinderbox: 'Кресало', tent: 'Військовий намет',
@@ -16,7 +16,7 @@ export type Supplies = Partial<Inventory>
 export const dialect: Partial<Record<Good, string>> = { berries: 'Чорниці', potato: 'Картопля', seed: 'Картопля для садіння' }
 export const newGoods = ['cheese', 'honey', 'eggs', 'milk', 'driedApples', 'bread', 'smokedMeat', 'wool', 'yarn', 'corn', 'linen', 'lizhnyk', 'leather', 'tools', 'tiles', 'meat', 'boards', 'budz', 'vegetables'] as const
 export const startingGoods: Inventory = {
-  logs: 0, brush: 0, wood: 2, stone: 0, rope: 4,
+  logs: 0, wood: 2, stone: 0, rope: 4,
   flour: 8, berries: 0, herbs: 0, potato: 0, seed: 2, nails: 8, salt: 1,
   axe: 1, tinderbox: 1, tent: 1,
   mushrooms: 0, apples: 0, hay: 0, water: 0,

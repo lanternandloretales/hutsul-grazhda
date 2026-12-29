@@ -223,7 +223,12 @@ export function decode(json: string): GameState {
   for (const good of Object.keys(goods) as Good[]) {
     if (!modern && ['mushrooms', 'apples', 'hay', 'water'].includes(good)) continue
     if (stock[good] === undefined && (newGoods as readonly Good[]).includes(good)) continue
-    state.stock[good] = number(stock[good], 0, good === 'hay' ? hayCapacity : 1e9, true)
+    const count = good === 'wood' ? stock.wood ?? stock.firewood : stock[good]
+    state.stock[good] = number(count, 0, good === 'hay' ? hayCapacity : 1e9, true)
+  }
+  // Earlier releases used brush and wood. Only canonical inventory keys are written back.
+  for (const amount of [stock.brush, stock.brushwood]) {
+    if (amount !== undefined) state.stock.wood = Math.min(1e9, state.stock.wood + number(amount, 0, 1e9, true))
   }
   if (!stepFour) state.stock.wood = Math.min(1e9, state.stock.wood + number(stock.wetWood ?? 0, 0, 1e9, true))
   const hero = record(input.hero)
@@ -345,7 +350,8 @@ export function decode(json: string): GameState {
   const guest = record(input.guest)
   const phase = choice(guest.phase, visits)
   const guestPosition = point(guest.position)
-  state.guest = { phase, position: legacy ? { ...(phase === 'waiting' || phase === 'leaving' ? guestPlace : entrance) } : guestPosition }
+  state.guest = { phase, position: phase === 'waiting' ? { ...guestPlace }
+    : phase === 'pending' || legacy ? { ...entrance } : guestPosition }
   if (stepFour) decodeStepFour(state, input)
   else {
     // Preserve an existing engagement or marriage while introducing the mentor to older saves.

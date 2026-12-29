@@ -2,7 +2,7 @@ import type { Good } from '../entities/inventory'
 import type { SpriteKey } from './assetPaths'
 
 export const itemArt = {
-  logs: 'item_logs', brush: 'item_brushwood', wood: 'item_firewood',
+  logs: 'item_logs', wood: 'item_firewood',
   stone: 'item_stone', flour: 'item_flour', berries: 'item_bilberries', herbs: 'item_herbs',
   potato: 'item_potatoes', seed: 'item_seed_potatoes', corn: 'item_corn', nails: 'item_iron_nails', salt: 'item_salt_topka',
   axe: 'item_axe', tinderbox: 'item_flint_steel', tools: 'item_tools', mushrooms: 'item_mushrooms',

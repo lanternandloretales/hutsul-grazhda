@@ -10,9 +10,10 @@ import { elderApproach, elderLodges, elderPresent } from '../systems/elder'
 import { away, openMarket } from '../systems/market'
 import { damageAt } from '../systems/survival'
 import { Camera } from '../world/camera'
-import { boulders, buildingIds, buildingSites, bushes, elderPlace, fenceSites, fire, heroStart, home, isYardProp, mapSize, merchantPlace, mushrooms, orchard, plots, project, tent, trees, unproject, yardPropSlots, type BuildingId, type Point, type YardProp } from '../world/map'
+import { boulders, buildingIds, buildingSites, bushes, elderPlace, entrance, fenceSites, fire, heroStart, home, isYardProp, mapSize, merchantPlace, mushrooms, orchard, plots, project, tent, trees, unproject, yardPropSlots, type BuildingId, type Point, type YardProp } from '../world/map'
 import { flame, plotArt, portrait, shadow } from './art'
-import type { SpriteLibrary } from './sprites'
+import { facing, groundCenter, nativeFacing } from './geometry'
+import type { SpriteLibrary, SpriteTexture } from './sprites'
 import type { SpriteKey } from './assetPaths'
 import { checkSlopeSize, generator, loadSlope, makeTerrain, SeasonalSlope, zoneLabels } from './terrain'
 import { SlopeTexture } from './slopeTexture'
@@ -32,18 +33,6 @@ const houseLights = {
   roof: { windows: [[.18, .65]], chimney: [.44, .21] },
   fortress: { windows: [[.48, .44], [.65, .48]], chimney: [.65, .11] },
 } as const
-// Normalized contacts in the trimmed sprites, measured from their upper-left corners.
-const footprint: Partial<Record<SpriteKey, readonly [number, number]>> = {
-  tent_military: [.52, .84], campfire: [.50, .76],
-  chopping_block: [.5, .86], rain_barrel: [.5, .9], yard_bench: [.5, .8], hand_mill: [.5, .86],
-  spruce_1: [.50, .98], spruce_1_winter: [.50, .98],
-  spruce_2: [.51, .98], spruce_2_winter: [.51, .98],
-  stump: [.50, .87], boulder: [.49, .87],
-  berries_herbs: [.50, .90], berries_herbs_empty: [.50, .90],
-  hero_daily_full: [.52, .98], hero_work_full: [.50, .98],
-  hero_festive_full: [.50, .98], hero_winter_full: [.50, .98],
-  elder_idle: [.57, .98], elder_idle_winter: [.55, .98],
-}
 
 class ObjectView {
   readonly root = new Container()
@@ -52,7 +41,10 @@ class ObjectView {
   private contact = new Graphics()
   private sprite = new Sprite()
   private previous = ''
-  private image?: Texture
+  private image?: SpriteTexture
+  private anchorY = 0
+  direction = 0
+  native = 1
   private tint = 0xffffff
   height = 30
   width = 30
@@ -63,7 +55,6 @@ class ObjectView {
     this.root.scale.set(worldScale)
     this.root.addChild(this.contact, this.offset)
     this.offset.addChild(this.art, this.sprite)
-    this.sprite.anchor.set(.5, 1)
     parent.addChild(this.root)
   }
 
@@ -75,9 +66,11 @@ class ObjectView {
   get hitWidth() {
     return Math.max(22, this.width, this.matureTree && this.sprite.visible ? this.sprite.width * .42 : 0)
   }
-  get top() { return this.sprite.visible ? -this.sprite.anchor.y * this.sprite.height : -this.height }
-  get bottom() { return this.sprite.visible ? (1 - this.sprite.anchor.y) * this.sprite.height : 0 }
-  get groundWidth() { return this.sprite.visible ? this.sprite.width : this.width * 2 }
+  get top() { return this.image ? (this.image.bounds.minY - this.anchorY) * this.sprite.scale.y : -this.height }
+  get bottom() { return this.image ? (this.image.bounds.maxY - this.anchorY) * this.sprite.scale.y : 0 }
+  get groundWidth() {
+    return this.image ? (this.image.bounds.maxX - this.image.bounds.minX) * this.sprite.scale.x : this.width * 2
+  }
 
   imagePoint([x, y]: readonly [number, number]) {
     return {
@@ -91,7 +84,7 @@ class ObjectView {
 
   get hasImage() { return !!this.image }
 
-  draw(key: string, draw: Draw, image?: Texture, tint = 0xffffff) {
+  draw(key: string, draw: Draw, image?: SpriteTexture, tint = 0xffffff) {
     if (key === this.previous && image === this.image && tint === this.tint) return
     this.previous = key
     this.image = image
@@ -101,11 +94,16 @@ class ObjectView {
     this.contact.clear()
     if (image) {
       this.sprite.texture = image
-      this.sprite.anchor.set(...(footprint[key as SpriteKey] ?? [.5, 1]))
+      const structure = this.id === 'tent' || (this.id === 'cabin' && !this.matureTree && key !== 'stump' && key !== 'boulder')
+        || (Object.hasOwn(buildings, this.id) && (!isYardProp(this.id) || this.id === 'kennel'))
+      const ground = groundCenter(image.bounds, structure)
+      this.anchorY = ground.y
+      this.sprite.anchor.set(ground.x / image.width, ground.y / image.height)
+      this.native = nativeFacing[key as keyof typeof nativeFacing] ?? 1
       this.sprite.tint = tint
       const heightScale = this.height / image.height
       this.sprite.scale.set(this.matureTree ? heightScale : Math.min(heightScale, this.width * 2 / image.width))
-      const radius = Math.min(this.sprite.width * .47, this.matureTree ? this.height * .20 : Infinity)
+      const radius = this.groundWidth * (this.matureTree ? .24 : .47)
       shadow(this.contact, radius, radius * .31, 0, 0)
     } else draw(this.art.clear())
   }
@@ -138,6 +136,7 @@ export class Scene {
   private time = 0
   private animalTime = 0
   private displayHero?: Point
+  private displayMerchant?: Point
   private displayGuest?: Point
   private displayElder?: Point
   private displaySpouse?: Point
@@ -196,7 +195,7 @@ export class Scene {
     for (const [index, site] of fenceSites.entries()) this.add(`fence-${index}`, site, 38, 39).clickable = false
     for (const plot of plots) this.add(plot.id, plot, 100, 30)
     for (const animal of animalViews) {
-      this.add(animal.sprite, animal.center, animal.size, animal.size * .66).clickable = false
+      this.add(animal.sprite, animal.center, animal.size, animal.size * .66)
     }
     this.hero = this.add('hero', heroStart, 58, 19)
     this.visitor = this.add('guest', home, 46, 18)
@@ -260,13 +259,14 @@ export class Scene {
   }
 
   reset(state: GameState) {
-    this.displayHero = this.displayGuest = this.displaySpouse = this.displayElder = undefined
+    this.displayHero = this.displayMerchant = this.displayGuest = this.displaySpouse = this.displayElder = undefined
     this.moveMarker = undefined
     this.time = this.animalTime = this.workTime = 0
     this.workJob = undefined
     this.workMotion(undefined, 0)
     for (const node of this.nodes.values()) {
       node.offset.position.set(0)
+      node.direction = 0
       node.offset.scale.set(1)
       node.offset.rotation = 0
       node.draw('reset', emptyArt)
@@ -282,13 +282,28 @@ export class Scene {
     this.world.visible = this.atmosphere.root.visible = !indoors
   }
 
+  focusObject(id: string) {
+    const node = this.nodes.get(id)
+    if (node) this.camera.glideTo(node.root.position)
+  }
+
+  screenBounds(id: string) {
+    const node = this.nodes.get(id)
+    if (this.indoors || !node?.root.visible || !node.clickable) return
+    const scale = this.camera.scale * node.worldScale
+    const x = this.world.x + node.root.x * this.camera.scale + node.offset.x * scale
+    const y = this.world.y + node.root.y * this.camera.scale + node.offset.y * scale
+    const half = node.groundWidth * scale / 2
+    return { x, left: x - half, right: x + half, top: y + node.top * scale, bottom: y + node.bottom * scale }
+  }
+
   yardSwap(active: boolean, selected?: YardProp) {
     this.swapping = active
     this.selectedProp = selected
   }
 
   render(state: GameState, dt: number, selected: boolean, target: string | undefined, eventOpen: boolean, moving: boolean,
-    preview: AtmospherePreview, speed: GameState['speed']) {
+    preview: AtmospherePreview, speed: GameState['speed'], waypoint?: Point) {
     this.time += dt
     const screen = this.app.screen
     const requested = preview.season ?? seasonAt(state.hours)
@@ -331,7 +346,7 @@ export class Scene {
     const motion = this.workMotion(work, speed ? dt : 0)
     const heroSprite = heroAsset(state, 'full', eventOpen && !work, this.season)
     if (this.hero.root.visible) this.displayHero = this.animatePerson(this.hero, this.displayHero, state.hero.position, dt,
-      heroSprite, motion)
+      heroSprite, motion, waypoint)
     this.spouse.root.visible = !!state.family.spouse && !away(state, 'spouse')
     if (this.spouse.root.visible) {
       const hours = state.hours % 24
@@ -346,35 +361,57 @@ export class Scene {
     this.visitor.clickable = guest.phase === 'waiting'
     if (this.visitor.root.visible) {
       this.displayGuest = this.animatePerson(this.visitor, this.displayGuest, guest.position, dt)
-      if (guest.phase === 'waiting') this.ring(this.visitor, 0xe9be75, .68 + Math.sin(this.time * 4) * .24)
+      if (guest.phase === 'waiting') {
+        this.faceCamp(this.visitor)
+        this.ring(this.visitor, 0xe9be75, .68 + Math.sin(this.time * 4) * .24)
+      }
     }
     const approach = elderApproach(state)
     this.elder.clickable = elderPresent(state)
     this.elder.root.visible = !!approach || this.elder.clickable
     if (this.elder.root.visible) {
       const bench = sitePosition(state, 'bench')
-      const spot = elderLodges(state) && state.buildings.bench ? { x: bench.x - .55, y: bench.y + .35 } : elderPlace
+      const seated = elderLodges(state) && !state.elder.visit && state.buildings.bench
+      const spot = seated ? { x: bench.x - .55, y: bench.y + .35 } : elderPlace
       this.displayElder = this.animatePerson(this.elder, approach ? this.displayElder : undefined,
         approach ?? spot, dt, elderAsset(this.season, 'idle'))
+      if (!approach) this.faceCamp(this.elder)
       if (state.elder.visit) this.ring(this.elder, 0xe9be75, .75)
     }
     this.merchant.root.visible = openMarket(state, 'merchant')
-    if (this.merchant.root.visible) {
-      this.merchant.draw('merchant', g => {
-        shadow(g, 17, 5)
-        g.roundRect(10, -34, 15, 24, 5).fill(0x7b5736).stroke({ color: 0x3e302a, width: 2 })
-        g.roundRect(-8, -17, 6, 17, 2).fill(0x322b29)
-        g.roundRect(2, -17, 6, 17, 2).fill(0x322b29)
-        portrait(g, true)
-        g.ellipse(0, -39, 14, 3).fill(0x49302a)
-        g.roundRect(-8, -46, 16, 8, 3).fill(0x664735)
-      })
+    if (!this.merchant.root.visible) this.displayMerchant = undefined
+    else {
+      const elapsed = state.hours - (state.market.merchantUntil - 72)
+      const t = Math.min(1, Math.max(0, elapsed * 4))
+      const spot = {
+        x: entrance.x + (merchantPlace.x - entrance.x) * t,
+        y: entrance.y + (merchantPlace.y - entrance.y) * t,
+      }
+      this.displayMerchant = this.animatePerson(this.merchant, this.displayMerchant, spot, dt)
+      if (t === 1) this.faceCamp(this.merchant)
       this.ring(this.merchant, 0xe9be75, .75)
     }
     if (selected && this.hero.root.visible) this.ring(this.hero, 0xf4d7a3, .95)
     const highlighted = target ? this.nodes.get(target) : undefined
     if (highlighted?.root.visible && !plots.some(plot => plot.id === target)) this.ring(highlighted, 0xfae2a6, .94)
     this.effects(state, preview)
+  }
+
+  private faceCamp(view: ObjectView) {
+    view.direction = facing(view.direction, this.toWorld(fire).x - view.root.x)
+    view.offset.scale.x = view.native * view.direction
+  }
+
+  private drawMerchant() {
+    this.merchant.draw('merchant', g => {
+      shadow(g, 17, 5)
+      g.roundRect(10, -34, 15, 24, 5).fill(0x7b5736).stroke({ color: 0x3e302a, width: 2 })
+      g.roundRect(-8, -17, 6, 17, 2).fill(0x322b29)
+      g.roundRect(2, -17, 6, 17, 2).fill(0x322b29)
+      portrait(g, true)
+      g.ellipse(0, -39, 14, 3).fill(0x49302a)
+      g.roundRect(-8, -46, 16, 8, 3).fill(0x664735)
+    })
   }
 
   private renderProps(state: GameState, target: string | undefined) {
@@ -423,19 +460,14 @@ export class Scene {
       else if (stage === 'rocks') this.drawSprite(plot.id, 'boulder', natureTint)
       else if (stage === 'tilled') this.drawSprite(plot.id, 'garden_empty', natureTint)
       else if (stage === 'sown') this.drawSprite(plot.id, readyAt <= state.hours ? 'garden_ripe' : 'garden_plot', natureTint)
-      else if (marked || plot.use === 'garden') node.draw(stage, clearPlot)
-      else {
-        node.height = 18
-        node.width = 22
-        node.draw('unmarked', emptyArt)
-      }
+      else node.draw(stage, clearPlot)
       if (marked) this.ring(node, 0xf0d29e, .95)
     }
     for (const id of buildingIds) {
       const level = state.buildings[id]
       const node = this.nodes.get(id)!
       if (isYardProp(id)) node.place(this.toWorld(sitePosition(state, id)))
-      node.root.visible = level > 0 || target === id
+      node.root.visible = level > 0 || target === id || state.hero.queue[0]?.target === id
       const phase = buildings[id].phases[level - 1]
       if (!phase) {
         node.draw('empty', clearPlot)
@@ -562,8 +594,9 @@ export class Scene {
       if (this.swapping && !isYardProp(node.id)) continue
       const dx = Math.abs(x - node.root.x) / node.worldScale
       const dy = (y - node.root.y) / node.worldScale
-      const width = node.hitWidth
-      if (dx > width || dy < node.top - 6 || dy > node.bottom + 13) continue
+      const width = Math.max(node.hitWidth, 22 / this.camera.scale / node.worldScale)
+      const pad = Math.max(0, (44 / this.camera.scale / node.worldScale - (node.bottom - node.top)) / 2)
+      if (dx > width || dy < node.top - Math.max(6, pad) || dy > node.bottom + Math.max(13, pad)) continue
       const score = dx / width + .36 * Math.abs(dy) / node.height - node.root.y * .00004
       if (score < best) {
         winner = node
@@ -576,14 +609,13 @@ export class Scene {
   private ring(view: ObjectView, color: number, alpha: number) {
     const { x, y } = view.root
     const scale = view.worldScale
-    const person = ['hero', 'guest', 'spouse', 'elder', 'merchant'].includes(view.id)
-    const radius = (person ? 15 : Math.max(10, Math.min(view.groundWidth * (view.matureTree ? .28 : .54), 47))) * scale
-    const shift = person ? view.offset.x * scale : 0
-    this.markers.ellipse(x + shift, y, radius, radius * .38).stroke({ color, width: 1.7 * scale, alpha })
+    const radius = view.groundWidth * (view.matureTree ? .28 : .54) * scale
+    this.markers.ellipse(x, y, radius, radius * .38).stroke({ color, width: 1.7 * scale, alpha })
   }
 
-  private animatePerson(view: ObjectView, previous: Point | undefined, goal: Point, dt: number, asset?: SpriteKey, work?: WorkMotion) {
+  private animatePerson(view: ObjectView, previous: Point | undefined, goal: Point, dt: number, asset?: SpriteKey, work?: WorkMotion, waypoint?: Point) {
     const point = previous ?? { ...goal }
+    const startX = this.toWorld(point).x
     const dx = goal.x - point.x
     const dy = goal.y - point.y
     const walking = Math.hypot(dx, dy) > .045
@@ -593,15 +625,17 @@ export class Scene {
     view.place(this.toWorld(point))
     const time = this.time
     if (asset) this.drawSprite(view.id, asset)
+    else if (view === this.merchant) this.drawMerchant()
     else view.draw('guest', g => {
       shadow(g, 12, 5)
       g.roundRect(-7, -16, 5.7, 15, 2).fill(0x514138)
       g.roundRect(1, -16, 5.7, 15, 2).fill(0x614a39)
       portrait(g, true)
     })
-    const horizontal = this.toWorld(goal).x - view.root.x
+    const horizontal = this.toWorld(waypoint ?? goal).x - startX
     const walkCycle = walking && !work
-    const direction = work ? -work.toward : walking && Math.abs(horizontal) > .01 ? Math.sign(horizontal) : Math.sign(view.offset.scale.x)
+    view.direction = work ? work.toward : facing(view.direction || view.native, horizontal)
+    const direction = view.direction * view.native
     view.offset.x = work ? work.push * work.toward / (this.camera.scale * view.worldScale) : 0
     view.offset.y = walkCycle ? -Math.abs(Math.sin(time * 18)) * 3.5 : 0
     view.offset.rotation = work ? work.lean * work.toward : walkCycle ? Math.sin(time * 18) * .067 : 0

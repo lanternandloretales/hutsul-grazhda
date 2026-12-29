@@ -24,9 +24,9 @@ export const hayPerDay = (state: GameState) => Math.ceil(grazingStock(state) / 2
 export function winterWarnings(state: GameState, reserve = false) {
   const warnings: string[] = []
   if (seasonAt(state.hours) !== 'Зима' && !reserve) return warnings
-  const fuel = state.stock.wood * 8 + state.stock.brush * 3
+  const fuel = state.stock.wood * 8
   const heat = hasInterior(state.plots.cabin.stage) ? state.stoveHours : state.fireHours
-  if (fuel + heat < 12) warnings.push('Бракує дров або хмизу на опалення')
+  if (fuel + heat < 12) warnings.push('Бракує дров на опалення')
   if (state.stock.hay < hayPerDay(state)) warnings.push('Бракує сіна для худоби')
   else if (state.survival.unfed && grazingStock(state)) warnings.push('Худоба голодна · дайте сіно в стозі')
   return warnings
@@ -81,10 +81,9 @@ export function updateSurvival(state: GameState, hour: number, notify: (message:
   const indoors = hasInterior(state.plots.cabin.stage)
   const heat = indoors ? 'stoveHours' : 'fireHours'
   if (state[heat] <= 1 / 60 + 1e-8) {
-    const fuel = state.stock.wood > 0 ? 'wood' : state.stock.brush > 0 ? 'brush' : undefined
-    if (fuel) {
-      state.stock[fuel]--
-      state[heat] = fuel === 'wood' ? (indoors ? 10 : 8) : (indoors ? 4 : 3)
+    if (state.stock.wood > 0) {
+      state.stock.wood--
+      state[heat] = indoors ? 10 : 8
       if (indoors) state[heat] += state.stoveLevel - 1
     }
   }

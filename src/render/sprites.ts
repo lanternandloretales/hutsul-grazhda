@@ -1,10 +1,18 @@
 import { Assets, CanvasSource, Texture } from 'pixi.js'
 import { spritePaths, type SpriteKey } from './assetPaths'
+import { scanAlpha, type AlphaBounds } from './geometry'
+
+// Both the texture and its contact geometry live in the same SpriteKey cache.
+export type SpriteTexture = Texture & { bounds: AlphaBounds }
+function spriteTexture(canvas: HTMLCanvasElement, bounds: AlphaBounds): SpriteTexture {
+  const source = new CanvasSource({ resource: canvas, autoGenerateMipmaps: true })
+  return Object.assign(new Texture({ source }), { bounds })
+}
 
 const maxParallelLoads = 4
 
 export class SpriteLibrary {
-  private readonly textures = new Map<SpriteKey, Texture>()
+  private readonly textures = new Map<SpriteKey, SpriteTexture>()
   private readonly requests = new Map<SpriteKey, Promise<Texture | undefined>>()
   private readonly images = new Map<SpriteKey, Promise<string | undefined>>()
   private readonly queue: { key: SpriteKey; priority: boolean; resolve: (texture: Texture | undefined) => void }[] = []
@@ -98,7 +106,8 @@ export class SpriteLibrary {
         canvas.height = image.height
         canvas.getContext('2d')!.drawImage(image, 0, 0)
         image.close()
-        const texture = new Texture({ source: new CanvasSource({ resource: canvas, autoGenerateMipmaps: true }) })
+        const pixels = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height)
+        const texture = spriteTexture(canvas, scanAlpha(pixels))
         this.textures.set(key, texture)
         return texture
       } catch {
@@ -131,7 +140,7 @@ export class SpriteLibrary {
   }
 }
 
-export function prepareSprite(texture: Texture, maxSize = 512): Texture {
+export function prepareSprite(texture: Texture, maxSize = 512): SpriteTexture {
   const source = texture.source.resource as CanvasImageSource
   const frame = texture.frame
   const ratio = Math.min(1, maxSize / Math.max(frame.width, frame.height))
@@ -147,26 +156,16 @@ export function prepareSprite(texture: Texture, maxSize = 512): Texture {
   const { data } = pixels
   if (removeWhiteBorder(data, width, height)) context.putImageData(pixels, 0, 0)
 
-  let left = width, right = -1, top = height, bottom = -1
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      if (data[(y * width + x) * 4 + 3] < 24) continue
-      left = Math.min(left, x)
-      right = Math.max(right, x)
-      top = Math.min(top, y)
-      bottom = Math.max(bottom, y)
-    }
-  }
-  if (right < left) throw new Error('Спрайт не містить видимих пікселів.')
-  left = Math.max(0, left - 2)
-  top = Math.max(0, top - 2)
-  right = Math.min(width - 1, right + 2)
-  bottom = Math.min(height - 1, bottom + 2)
+  const { minX, maxX, minY, maxY } = scanAlpha(pixels)
+  const left = Math.max(0, minX - 2)
+  const top = Math.max(0, minY - 2)
+  const right = Math.min(width - 1, maxX + 2)
+  const bottom = Math.min(height - 1, maxY + 2)
   const cropped = document.createElement('canvas')
   cropped.width = right - left + 1
   cropped.height = bottom - top + 1
   cropped.getContext('2d')!.drawImage(canvas, left, top, cropped.width, cropped.height, 0, 0, cropped.width, cropped.height)
-  return new Texture({ source: new CanvasSource({ resource: cropped, autoGenerateMipmaps: true }) })
+  return spriteTexture(cropped, { minX: minX - left, maxX: maxX - left, minY: minY - top, maxY: maxY - top })
 }
 
 function removeWhiteBorder(data: Uint8ClampedArray, width: number, height: number) {

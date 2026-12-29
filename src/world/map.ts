@@ -13,20 +13,20 @@ export const tent = atPercent(42.5, 54)
 export const fire = atPercent(47.1, 55.3)
 export const bridge = atPercent(81.5, 79)
 export const bridgeRow = bridge.y
-export const entrance = atPercent(56, 10)
-export const guestPlace = atPercent(49.5, 53.9)
-export const elderTrail = atPercent(35, 65)
-export const elderPlace = atPercent(45, 57.7)
-export const merchantPlace = atPercent(55, 52.5)
+export const entrance = atPercent(55, 64)
+export const guestPlace = atPercent(50.7, 59.5)
+export const elderTrail = atPercent(35, 48)
+export const elderPlace = atPercent(44.3, 49.8)
+export const merchantPlace = atPercent(50, 50.8)
 export const forest = atPercent(19, 21)
 export const meadow = atPercent(53, 32)
 export const plots: Plot[] = [
-  { id: 'cabin', name: 'Головне житло', use: 'cabin', ...atPercent(35, 51.5) },
-  { id: 'garden', name: 'Город', use: 'garden', ...atPercent(49, 72) },
+  { id: 'cabin', name: 'Головне житло', use: 'cabin', ...atPercent(46, 68) },
+  { id: 'garden', name: 'Город', use: 'garden', ...atPercent(49, 80) },
 ]
 export const trees: Point[] = [
   // Keep the original tree IDs for saved stumps and orders.
-  atPercent(5.5, 27), atPercent(14, 18.2), atPercent(23, 20.3),
+  atPercent(31.6, 65), atPercent(14, 18.2), atPercent(23, 20.3),
   atPercent(36.5, 17.3), atPercent(8.8, 39), atPercent(12.4, 44),
   atPercent(22.1, 25), atPercent(32.1, 15.2), atPercent(43.4, 20.8),
   atPercent(10.5, 25.4), atPercent(4.8, 35.5), atPercent(5, 47),
@@ -39,35 +39,35 @@ export const bushes: Point[] = [
   atPercent(11, 59), atPercent(19, 53), atPercent(79, 49),
   atPercent(22, 77), atPercent(56, 26), atPercent(72, 37),
 ]
-export const boulders = [atPercent(7.1, 45.7), atPercent(52, 63)]
+export const boulders = [atPercent(54, 70), atPercent(52, 63)]
 // Shaded ground on the painted western and upper forest margins.
 export const mushrooms = [atPercent(7, 37), atPercent(17.5, 22), atPercent(40, 16)]
-export const orchard = atPercent(34, 68)
+export const orchard = atPercent(35, 82)
 export const fenceSites = [atPercent(56, 74.5), atPercent(59, 74.8), atPercent(66, 75.3), atPercent(69, 75.6)]
 
 export const buildingSites = {
   bridge,
-  well: atPercent(67, 49),
-  cellar: atPercent(26, 56),
-  komora: atPercent(37, 36),
-  woodshed: atPercent(28, 44),
-  haystack: atPercent(63, 40),
-  apiary: atPercent(25, 66),
-  stable: atPercent(53, 38),
-  coop: atPercent(60, 59),
-  smokehouse: atPercent(40, 63),
-  carpentry: atPercent(42, 45),
-  dairy: atPercent(48, 30),
+  well: atPercent(69, 51),
+  cellar: atPercent(23.5, 64),
+  komora: atPercent(37.5, 37.5),
+  woodshed: atPercent(33.5, 55),
+  haystack: atPercent(68, 42),
+  apiary: atPercent(17, 67),
+  stable: atPercent(61, 44),
+  coop: atPercent(61.5, 57),
+  smokehouse: atPercent(37, 73),
+  carpentry: atPercent(41, 44),
+  dairy: atPercent(52, 34),
   forge: atPercent(66, 61),
   banya: atPercent(72, 66),
   gate: atPercent(62, 75),
-  kennel: atPercent(64.5, 68.5),
-  shrine: atPercent(46, 79),
-  mill: atPercent(51.4, 49),
-  cart: atPercent(55, 67.5),
-  chopping: atPercent(31, 74),
-  bench: atPercent(48, 63),
-  barrel: atPercent(29.5, 61),
+  kennel: atPercent(69, 69.5),
+  shrine: atPercent(42, 81),
+  mill: atPercent(56.5, 52),
+  cart: atPercent(55.4, 83),
+  chopping: atPercent(39.5, 64),
+  bench: atPercent(52.5, 65),
+  barrel: atPercent(26, 54),
 }
 export type BuildingId = keyof typeof buildingSites
 export const buildingIds = Object.keys(buildingSites) as BuildingId[]

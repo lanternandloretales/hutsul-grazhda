@@ -30,7 +30,7 @@
 | Вузол | Файли в `buildings/` | Стани |
 | --- | --- | --- |
 | Город | `garden_empty.png` → `garden_plot.png` → `garden_ripe.png` | Скопано, посаджено, достигло. Після збору город знову скопаний. |
-| Дровітня | `drovitnia_empty.png` ↔ `drovitnia.png` | Повний спрайт від чотирьох одиниць сухих дров і сирих полін сумарно. |
+| Дровітня | `drovitnia_empty.png` ↔ `drovitnia.png` | Повний спрайт від чотирьох одиниць дров. |
 | Стіг | `haystack_base.png` → `haystack_half.png` → `haystack.png` | Порожній, до половини включно, понад половину. Місткість 12 одиниць. |
 | Водозабір | `stream_bridge.png`, `well_lvl1_zhuravel.png` → `well.png` | Кладка, журавель, крита криниця. Попередній спрайт `well_stage_1.png` є в реєстрі. |
 | Зберігання | `cellar_stage_1.png` → `cellar.png`, `komora.png` | Дві фази льоху, одна фаза комори. |

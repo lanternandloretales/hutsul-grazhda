@@ -9,7 +9,7 @@ function work(name: string, hours: number, cost: Supplies = {}) {
 
 export const construction = {
   kurenFrame: work('Поставити каркас куреня', 2, { logs: 2 }),
-  kuren: work('Вкрити курінь', 2, { brush: 3 }),
+  kuren: work('Вкрити курінь', 2, { wood: 2 }),
   hutSite: work('Розмітити колибу', 1),
   hutFooting: work('Підготувати основу колиби', 2, { stone: 2 }),
   foundation: work('Викласти фундамент', 4, { stone: 8 }),
@@ -55,7 +55,7 @@ export type BuildAction = keyof typeof construction
 export type DwellingPhase = Extract<BuildAction, PlotStage>
 
 export const dwelling: Record<DwellingPhase, { sprite: SpriteKey; label: string; next?: DwellingPhase }> = {
-  kurenFrame: { sprite: 'kuren_stage_1', label: 'Курінь · каркас', next: 'kuren' },
+  kurenFrame: { sprite: 'kuren_stage_1', label: 'Курінь · каркас (етап 1/2)', next: 'kuren' },
   kuren: { sprite: 'kuren_stage_2', label: 'Лісовий курінь', next: 'hutSite' },
   hutSite: { sprite: 'hut_stage_0a', label: 'Колиба · 1 / 6 · Розмітка', next: 'hutFooting' },
   hutFooting: { sprite: 'hut_stage_0b', label: 'Колиба · 2 / 6 · Основа', next: 'foundation' },

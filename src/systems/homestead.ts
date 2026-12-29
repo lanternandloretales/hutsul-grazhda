@@ -2,9 +2,9 @@ import type { GameState } from '../core/state'
 import { transfer } from '../entities/inventory'
 import { seasonKey } from '../core/calendar'
 import { writeChronicle } from '../core/chronicle'
-import { actionPrice, boulderIndex, bushIndex, food, fuel, getCost, mushroomIndex, treeIndex, type ActionKey } from './actions'
+import { actionPrice, boulderIndex, bushIndex, food, fuel, getCost, harvestYield, mushroomIndex, treeIndex, type ActionKey } from './actions'
 import { isLivestockAction } from './animals'
-import { buildings, dwelling, dwellingPhase, hayCapacity } from './construction'
+import { buildings, dwelling, dwellingPhase } from './construction'
 import { finishFurnishing, isFurnishingAction } from './interior'
 import type { BuildingId } from '../world/map'
 import { damageAt, type RepairSite } from './survival'
@@ -13,9 +13,9 @@ export function stoke(state: GameState) {
   const kind = fuel(state)
   if (!kind) return
   state.stock[kind]--
-  const duration = kind === 'wood' ? 8 : 3
+  const duration = 8
   state.fireHours += duration
-  return `Вогнище · ${kind === 'wood' ? '−1 Дрова' : '−1 Хмиз'} · +${duration} год тепла`
+  return `Вогнище · −1 Дрова · +${duration} год тепла`
 }
 
 export function finish(state: GameState, id: string, key: ActionKey) {
@@ -42,43 +42,34 @@ export function finish(state: GameState, id: string, key: ActionKey) {
     if (building === 'shrine') state.honor += 3
     return
   }
-  const steppe = state.family.spouseType === 'steppe' ? 1 : 0
-  const polissia = state.family.spouseType === 'polissia' ? 1 : 0
+  transfer(state.stock, harvestYield(state, id, key))
   const carpathian = state.family.spouseType === 'carpathian' ? 1 : 0
   switch (key) {
     case 'chop':
       if (plot) plot.stage = 'stump'
       else state.trees[treeIndex(id)] = 'stump'
-      transfer(state.stock, { logs: 3, wood: 2 })
       break
     case 'uproot':
       if (plot) plot.stage = 'rocks'
       else state.trees[treeIndex(id)] = 'cleared'
-      state.stock.wood += 2
       break
     case 'clear':
       if (plot) {
         plot.stage = 'empty'
-        state.stock.stone += 8
       } else {
         state.boulders[boulderIndex(id)] = true
-        state.stock.stone += 3
       }
       break
     case 'forage':
       state.bushes[bushIndex(id)] = state.hours + 72
-      transfer(state.stock, { berries: 3 + polissia, herbs: 1 + polissia, brush: 2 })
       break
     case 'pickMushrooms':
       state.mushrooms[mushroomIndex(id)] = state.hours + 48
-      state.stock.mushrooms += 3 + polissia
       break
     case 'plantApple': state.orchardReadyAt = state.hours + 120; break
     case 'pickApples':
       state.orchardReadyAt = state.hours + 96
-      state.stock.apples += 5
       break
-    case 'split': state.stock.wood += 3; break
     case 'fuel': return stoke(state)
     case 'eat': {
       const kind = food(state, id)
@@ -96,15 +87,12 @@ export function finish(state: GameState, id: string, key: ActionKey) {
     case 'harvest':
       plot.stage = 'tilled'
       plot.readyAt = 0
-      transfer(state.stock, { potato: 9, seed: 2, vegetables: 2 })
       const season = seasonKey(state.hours)
       if (state.market.harvestSeason !== season) state.market.harvests = 0
       state.market.harvestSeason = season
       state.market.harvests++
       break
-    case 'gatherHay': state.stock.hay = Math.min(hayCapacity, state.stock.hay + hayCapacity / 2 + steppe); break
     case 'feedHay': state.survival.unfed = false; return 'Худобу нагодовано сіном.'
-    case 'drawWater': state.stock.water += 2; break
     case 'upgradeHouse':
       state.houseLevel = 2
       writeChronicle(state, 'Родина розбудувала хату.')
@@ -116,9 +104,9 @@ export function finish(state: GameState, id: string, key: ActionKey) {
       const kind = fuel(state)
       if (kind) {
         state.stock[kind]--
-        const duration = (kind === 'wood' ? 10 : 4) + state.stoveLevel - 1
+        const duration = 10 + state.stoveLevel - 1
         state.stoveHours += duration
-        return `Піч · ${kind === 'wood' ? '−1 Дрова' : '−1 Хмиз'} · +${duration} год тепла`
+        return `Піч · −1 Дрова · +${duration} год тепла`
       }
       break
     }
@@ -130,19 +118,15 @@ export function finish(state: GameState, id: string, key: ActionKey) {
       break
     case 'millFlour': state.stock.flour += 3; break
     case 'collectHoney':
-      state.stock.honey += state.buildings.apiary === 2 ? 3 : 1
       state.produceReadyAt[key] = state.hours + 48
       break
     case 'collectEggs':
-      state.stock.eggs += 2
       state.produceReadyAt[key] = state.hours + 24
       break
     case 'milkAnimals':
-      state.stock.milk += 2 + steppe
       state.produceReadyAt[key] = state.hours + 24
       break
     case 'shearSheep':
-      state.stock.wool += 3
       state.produceReadyAt[key] = state.hours + 72
       break
     case 'makeCheese': state.stock.cheese += 2; break

@@ -12,7 +12,7 @@ export const actions = {
   chop: { name: 'Зрубати дерево', hours: 1.5 },
   uproot: { name: 'Викорчувати пень', hours: 2 },
   clear: { name: 'Прибрати валуни', hours: 1.5 },
-  forage: { name: 'Зібрати афини, трави й хмиз', hours: 1 },
+  forage: { name: 'Зібрати афини й трави', hours: 1 },
   pickMushrooms: { name: 'Зібрати білі гриби', hours: .75 },
   plantApple: { name: 'Посадити яблуню', hours: 2, cost: { wood: 1 } },
   pickApples: { name: 'Зібрати яблука', hours: 1 },
@@ -40,7 +40,7 @@ export const actions = {
   makeCheese: { name: 'Зробити бринзу', hours: 2, cost: { milk: 2, salt: 1 } },
   makeBudz: { name: 'Зварити будз', hours: 1.5, cost: { milk: 2, wood: 1 } },
   saltBudz: { name: 'Засолити будз на бринзу', hours: .75, cost: { budz: 2, salt: 1 } },
-  dryApples: { name: 'Насушити яблук', hours: 1, cost: { apples: 2 } },
+  dryApples: { name: 'Насушити яблук', hours: 1, cost: { apples: 2, wood: 1 } },
   butcherPig: { name: 'Заготувати свіже м’ясо зі свині', hours: 2 },
   smokeMeat: { name: 'Закоптити м’ясо', hours: 2, cost: { meat: 2, wood: 1, salt: 1 } },
   sawBoards: { name: 'Розпиляти колоду на дошки', hours: 1.25, cost: { logs: 1 } },
@@ -59,6 +59,28 @@ export function actionPrice(key: ActionKey) {
 export const getCost = (key: ActionKey): Supplies => {
   const action = actions[key]
   return 'cost' in action ? action.cost : {}
+}
+
+export function harvestYield(state: GameState, id: string, action: ActionKey): Supplies {
+  const bonus = state.family.spouseType === 'polissia' ? 1 : 0
+  const steppe = state.family.spouseType === 'steppe' ? 1 : 0
+  switch (action) {
+    case 'chop': return { logs: 3, wood: 2 }
+    case 'clear': return { stone: state.plots[id] ? 8 : 3 }
+    case 'uproot': return { wood: 2 }
+    case 'split': return { wood: 3 }
+    case 'forage': return { berries: 3 + bonus, herbs: 1 + bonus }
+    case 'pickMushrooms': return { mushrooms: 3 + bonus }
+    case 'pickApples': return { apples: 5 }
+    case 'harvest': return { potato: 9, seed: 2, vegetables: 2 }
+    case 'gatherHay': return { hay: Math.min(hayCapacity - state.stock.hay, hayCapacity / 2 + steppe) }
+    case 'drawWater': return { water: 2 }
+    case 'collectHoney': return { honey: state.buildings.apiary === 2 ? 3 : 1 }
+    case 'collectEggs': return { eggs: 2 }
+    case 'milkAnimals': return { milk: 2 + steppe }
+    case 'shearSheep': return { wool: 3 }
+    default: return {}
+  }
 }
 
 export const treeId = (index: number) => `tree-${index}`
@@ -84,9 +106,9 @@ export const boulderIndex = (id: string) => Number(id.slice('boulder-'.length))
 export const mushroomIndex = (id: string) => Number(id.slice('mushroom-'.length))
 export const food = (state: GameState, site?: string) =>
   (site === 'table' ? tableFoods : edibleGoods).find(key => state.stock[key] > 0)
-export const fuel = (state: GameState) => (['wood', 'brush'] as const).find(key => state.stock[key] > 0)
+export const fuel = (state: GameState) => state.stock.wood > 0 ? 'wood' : undefined
 export const torchFuel = (state: GameState, reserved: Supplies) =>
-  (['brush', 'wood'] as const).find(key => state.stock[key] > (reserved[key] ?? 0))
+  state.stock.wood > (reserved.wood ?? 0) ? 'wood' : undefined
 
 export function needsTorch(state: GameState, id: string, action: ActionKey) {
   const hour = state.hours % 24
@@ -188,7 +210,12 @@ export function blocked(state: GameState, id: string, key: ActionKey): string | 
   const cost = getCost(key)
   if (!has(state.stock, cost)) {
     return 'Бракує: ' + (Object.keys(cost) as Good[]).filter(good => state.stock[good] < cost[good]!)
-      .map(good => `${goods[good].toLowerCase()} × ${cost[good]! - state.stock[good]}`).join(', ')
+      .map(good => {
+        const count = cost[good]! - state.stock[good]
+        const label = good === 'logs' ? (count === 1 ? 'колода' : count < 5 ? 'колоди' : 'колод')
+          : good === 'wood' ? 'од. дров' : 'од. · ' + goods[good]
+        return `${count} ${label}`
+      }).join(', ')
   }
   const price = actionPrice(key)
   if (state.money < price) return `Бракує ${price - state.money} кр.`
@@ -212,7 +239,7 @@ export function blocked(state: GameState, id: string, key: ActionKey): string | 
   if (key === 'eat' && (id === 'table' ? !state.tableSet || !food(state, id) : !food(state, id))) {
     return id === 'table' ? 'Спершу накрийте стіл.' : 'У торбі бракує їжі.'
   }
-  if ((key === 'fuel' || key === 'lightStove') && !fuel(state)) return 'Спершу запасіть дрова або хмиз.'
+  if ((key === 'fuel' || key === 'lightStove') && !fuel(state)) return 'Бракує дров. Зрубайте дерево або розколіть колоду.'
   if (key === 'bake' && state.stoveHours <= 0) return 'Спершу розпаліть піч.'
   if (key === 'drawWater' && id === 'barrel' && weatherAt(state.hours) !== 'rain') return 'Дощівку можна зібрати під час дощу.'
   if (key === 'milkAnimals' || key === 'collectEggs' || key === 'collectHoney' || key === 'shearSheep') {

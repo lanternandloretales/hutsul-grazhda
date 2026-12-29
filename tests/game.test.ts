@@ -9,15 +9,16 @@ import { yearHours } from '../src/entities/dynasty'
 import { goods } from '../src/entities/inventory'
 import { spritePaths, terrainPaths } from '../src/render/assetPaths'
 import { itemArt } from '../src/render/itemArt'
+import { facing, groundCenter, nativeFacing, scanAlpha } from '../src/render/geometry'
 import { actions, blocked, siteActions, sites, type ActionKey } from '../src/systems/actions'
 import { livestockActions } from '../src/systems/animals'
 import { answerEvent, eventOptions, nextFeasts, previewFeast, updateCommunity } from '../src/systems/community'
-import { buildings, dwelling, hasInterior, type DwellingPhase } from '../src/systems/construction'
+import { buildings, buildingStages, construction, dwelling, hasInterior, type DwellingPhase } from '../src/systems/construction'
 import { birth, choosePath, hire, requestDuty, succeed } from '../src/systems/dynasty'
 import { answerElder, elderApproach, elderCard, elderPresent, updateElder } from '../src/systems/elder'
 import { barter, departForFair, openMarket, trade } from '../src/systems/market'
 import { answerGuest } from '../src/systems/visitor'
-import { buildingIds, heroStart } from '../src/world/map'
+import { buildingIds, elderPlace, fire, guestPlace, heroStart, mapSize, merchantPlace } from '../src/world/map'
 
 const notify = () => {}
 const restore = (s: unknown) => decode(JSON.stringify(s))
@@ -36,7 +37,49 @@ const session = () => {
   return { s, loop, run }
 }
 
+describe('painted slope', () => {
+  it('ignores faint fringes and uses the visible base for both types of contact', () => {
+    const data = new Uint8ClampedArray(32 * 32 * 4)
+    data[3] = 24
+    data[4 * (5 * 32 + 7) + 3] = 25
+    data[4 * (25 * 32 + 21) + 3] = 255
+    const bounds = scanAlpha({ data, width: 32, height: 32 })
+    expect(bounds).toEqual({ minX: 7, maxX: 21, minY: 5, maxY: 25 })
+    expect(groundCenter(bounds, true)).toEqual({ x: 14, y: 22.6 })
+    expect(groundCenter(bounds, false)).toEqual({ x: 14, y: 24.4 })
+  })
+
+  it('keeps the facing at the hysteresis boundary for every character variant', () => {
+    for (const key of Object.keys(spritePaths).filter(key => /_full$|^elder_idle/.test(key))) {
+      const native = nativeFacing[key as keyof typeof nativeFacing]
+      expect(native).toBe(key.startsWith('bride_') ? 1 : -1)
+      expect(facing(-1, 5)).toBe(-1)
+      expect(facing(1, -5)).toBe(1)
+      expect(facing(-1, 6) * native).toBe(native)
+      expect(facing(1, -6) * native).toBe(-native)
+    }
+  })
+
+  it('places all visiting characters in the yard by the fire', () => {
+    for (const p of [guestPlace, elderPlace, merchantPlace]) {
+      const distance = Math.hypot(2720 * (fire.x - p.x), 1530 * (fire.y - p.y)) / mapSize
+      expect(distance).toBeGreaterThanOrEqual(90)
+      expect(distance).toBeLessThanOrEqual(130)
+    }
+  })
+})
+
 describe('session and persistence', () => {
+  it('merges old kindling into fuel exactly once and preserves orders', () => {
+    const s = newGame()
+    order(s, 'tree-0', 'chop')
+    for (const old of [{ brush: 5 }, { brushwood: 5 }, { wood: undefined, firewood: 2, brushwood: 5 }]) {
+      const next = restore({ ...s, stock: { ...s.stock, ...old } })
+      expect(next.stock).toEqual({ ...s.stock, wood: 7 })
+      expect(next.hero.queue).toEqual(s.hero.queue)
+      expect(restore(next)).toEqual(next)
+    }
+  })
   it('resets nested objects, movement and fractional ticks', () => {
     const names = { spouse: '', son: ['Іван'], daughter: [] }
     const old = newGame('Юрій', names)
@@ -77,7 +120,7 @@ describe('session and persistence', () => {
     expect(answerElder(s, 'listen')).toBe(false)
     expect(s.honor).toBe(1)
     expect(elderPresent(s)).toBe(true)
-    expect(elderCard(s).text).toContain('хмиз')
+    expect(elderCard(s).text).toContain('дров')
     loop.waitUntil(s, 15)
     expect(elderPresent(s)).toBe(false)
     for (const speed of [1, 2, 4] as const) {
@@ -130,6 +173,38 @@ describe('session and persistence', () => {
 })
 
 describe('homestead', () => {
+  it('plays the first 15 minutes at 1×, with a shelter after one spruce and no foraging', () => {
+    const { s, loop, run } = session()
+    run('tree-0', 'chop')
+    expect(s.stock).toMatchObject({ logs: 3, wood: 4 })
+    run('cabin', 'kurenFrame')
+    run('cabin', 'kuren')
+    expect(s.plots.cabin.stage).toBe('kuren')
+    expect(s.stock).toMatchObject({ logs: 1, wood: 2 })
+    run('chopping', 'buildChopping')
+    run('fire', 'fuel')
+    run('cabin', 'sleep')
+    loop.advance(s, 900 - (s.hours - 8) * 12.5)
+    expect(s.hours).toBeCloseTo(80, 1)
+    expect(s.guest.phase).toBe('waiting')
+    expect(restore(s)).toEqual(s)
+  })
+
+  it('covers the combined stage 0 and 1 recipes from the map, supplies and first merchant', () => {
+    const { s, loop } = session()
+    const budget = { ...s.stock }
+    budget.logs += 3 * s.trees.filter(stage => stage === 'tree').length
+    budget.stone += 8 + 3 * s.boulders.filter(cleared => !cleared).length
+    for (const key of [...buildingStages[0], ...buildingStages[1]]) {
+      if (key === 'garden') continue
+      for (const [good, amount] of Object.entries(construction[key].cost)) budget[good as keyof typeof goods] -= amount
+    }
+    s.hours = 104 - minute
+    loop.advance(s, .22)
+    for (let i = 0; i < -budget.stone; i++) trade(s, 'merchant', 'stone', 'buy')
+    budget.stone += s.stock.stone
+    expect(Math.min(...Object.values(budget))).toBeGreaterThanOrEqual(0)
+  })
   it('exposes every registered action from a site across construction and production stages', () => {
     const s = newGame()
     const found = new Set<ActionKey>()
@@ -175,7 +250,7 @@ describe('homestead', () => {
     run('chopping', 'split')
     expect(s.stock).toMatchObject({ wood: 9, logs: 1 })
     run('bush-1', 'forage')
-    expect(s.stock).toMatchObject({ brush: 2, herbs: 1, berries: 3 })
+    expect(s.stock).toMatchObject({ herbs: 1, berries: 3 })
     expect(blocked(s, 'bush-1', 'forage')).toBeTruthy()
     run('bush-0', 'forage')
     run('tree-3', 'chop')

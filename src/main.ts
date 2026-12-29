@@ -7,11 +7,12 @@ import { newGame, type GameState } from './core/state'
 import { dayPartHours, weatherAt } from './core/weather'
 import { Scene } from './render/scene'
 import { SpriteLibrary } from './render/sprites'
-import { actions, sitePosition } from './systems/actions'
+import type { Good } from './entities/inventory'
+import { actions, blocked, harvestYield, siteActions, sitePosition, sites, type ActionKey } from './systems/actions'
 import { gateOpen } from './systems/animals'
 import { hasInterior } from './systems/construction'
 import { activeWeaving, interiorTargetAvailable, isInteriorTarget, roomLevel } from './systems/interior'
-import { away, barter, buyAnimal, departForFair, inviteMerchant, openMarket, trade } from './systems/market'
+import { away, barter, buyAnimal, departForFair, inviteMerchant, offersAt, openMarket, trade } from './systems/market'
 import { answerElder, debugElderVisit } from './systems/elder'
 import { answerEvent, previewFeast } from './systems/community'
 import { answerGuest } from './systems/visitor'
@@ -108,6 +109,48 @@ async function start(root: HTMLElement) {
     autosave()
   }
 
+  function converse(id: string) {
+    if (indoors) interior(false)
+    hud.closePanel()
+    scene?.focusObject(id)
+    if (id === 'elder') hud.showElder()
+    if (id === 'guest') hud.showGuest()
+    if (id === 'merchant') hud.showMarket('merchant')
+    if (id === 'spouse') hud.showSpouse()
+  }
+
+  function issue(id: string, action: ActionKey) {
+    const reason = order(state, id, action)
+    if (!reason) loop.stopMoving()
+    hud.notify(reason ?? `Додано до черги · ${actions[action].name}`)
+    hud.updated(state)
+  }
+
+  function locate(good: Good) {
+    const hero = state.hero.position
+    const distance = (id: string) => {
+      const p = sitePosition(state, id)
+      return Math.hypot((p.x - hero.x) * 16 / 9, p.y - hero.y)
+    }
+    const nearest = Object.keys(sites).filter(id => siteActions(state, id).some(key =>
+      harvestYield(state, id, key)[good] && !blocked(state, id, key)
+    )).sort((a, b) => distance(a) - distance(b))[0]
+    if (nearest) target(nearest, true)
+    else if (openMarket(state, 'merchant') && offersAt(state, 'merchant').some(item => item === good)) converse('merchant')
+    else {
+      const advice: Partial<Record<Good, string>> = {
+        stone: 'Після розчищення валунів камінь можна придбати в купця від п’ятого дня.',
+        logs: 'Дерева відростають на узліссі зі зміною сезону, окрім зими.',
+        rope: 'Мотузку можна придбати в купця взимку або на ярмарку.',
+        herbs: 'Зберіть трави з кущів афин. Кущі відновлюються за три доби.',
+        boards: 'У столярні розпиляйте колоду на дошки.',
+        tools: 'Викуйте інструменти в кузні або придбайте їх на ярмарку.',
+      }
+      hud.notify(advice[good] ?? 'Поблизу немає готового джерела. Перевірте товари купця або ярмарку.')
+    }
+  }
+
+  let lastTap: { id: string; time: number } | undefined
   function target(id: string, fromMenu = false) {
     if (swapping) {
       if (fromMenu) swapMode(false)
@@ -128,22 +171,7 @@ async function start(root: HTMLElement) {
       hud.select()
       return
     }
-    if (id === 'guest') {
-      hud.showGuest()
-      return
-    }
-    if (id === 'elder') {
-      hud.showElder()
-      return
-    }
-    if (id === 'merchant') {
-      hud.showMarket('merchant')
-      return
-    }
-    if (id === 'spouse') {
-      hud.showSpouse()
-      return
-    }
+
     if (id === 'furnish' || isInteriorTarget(id)) {
       if (isInteriorTarget(id) && !interiorTargetAvailable(state, id)) return
       if (!indoors) interior(true)
@@ -154,13 +182,13 @@ async function start(root: HTMLElement) {
       }
       return
     }
-    if (id === 'gate' && !fromMenu && state.buildings.gate) {
-      toggleGate()
-      return
-    }
-    if (!hud.selected && !fromMenu) {
-      hud.notify(`Спершу виберіть героя (${state.hero.name}) на нижній панелі.`)
-      return
+    const time = performance.now()
+    const quick = !fromMenu && hud.worldTarget === id && lastTap?.id === id && time - lastTap.time < 400
+    lastTap = fromMenu || quick ? undefined : { id, time }
+    if (quick) {
+      if (['elder', 'guest', 'merchant', 'spouse'].includes(id)) return converse(id)
+      const action = siteActions(state, id)[0]
+      if (['chop', 'uproot', 'forage', 'clear', 'pickMushrooms', 'pickApples'].includes(action)) return issue(id, action)
     }
     hud.select()
     if (id === 'komora' || id === 'bag') audio.play('paper')
@@ -180,6 +208,8 @@ async function start(root: HTMLElement) {
   }
 
   function moveHero(point: Point, painted: boolean) {
+    lastTap = undefined
+    if (hud.worldTarget) hud.closePanel()
     if (hasGame && !indoors && !swapping && !hud.dialogOpen && !away(state, 'hero') && !state.wildlifeEncounter) {
       return loop.move(state, point, painted)
     }
@@ -195,7 +225,7 @@ async function start(root: HTMLElement) {
     state: () => state,
     visualSeason: () => scene?.season ?? seasonAt(state.hours),
     speed: value => { state.speed = value; changed() },
-    target,
+    target, converse, locate,
     toggleGate,
     table() {
       if (!state.furnishings.table) return
@@ -277,12 +307,7 @@ async function start(root: HTMLElement) {
       }
       changed()
     },
-    order(id, action) {
-      const reason = order(state, id, action)
-      if (!reason) loop.stopMoving()
-      hud.notify(reason ?? `Додано до черги · ${actions[action].name}`)
-      hud.updated(state)
-    },
+    order: issue,
     cancel(index) {
       state.hero.queue.splice(index, 1)
       hud.notify('Завдання скасовано.')
@@ -378,7 +403,8 @@ async function start(root: HTMLElement) {
       if (hud.showWildlifeEncounter()) autosave()
       else if (state.elder.visit === 'intro') hud.showElder()
     }
-    view.render(state, elapsed, hud.selected, hud.target, hud.eventOpen, loop.moving, hud.atmospherePreview, hud.effectiveSpeed)
+    view.render(state, elapsed, hud.selected, hud.target, hud.eventOpen, loop.moving, hud.atmospherePreview, hud.effectiveSpeed, loop.waypoint)
+    hud.positionOverlay(view, state)
     const preview = hud.atmospherePreview
     const activity = loop.activity
     audio.update(state, indoors, preview.weather ?? weatherAt(state.hours, view.season),

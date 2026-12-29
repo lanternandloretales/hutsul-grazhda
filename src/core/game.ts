@@ -93,6 +93,7 @@ export function createLoop(notify: Notice, onFinish: (action: ActionKey) => void
   const guestPath: Movement = { path: [] }
   const activity: Activity = { walking: false }
   return {
+    get waypoint() { return manualPath[0] ?? (activity.walking ? heroPath.path[0] : undefined) },
     get moving() { return manualPath.length > 0 },
     get activity() { return activity },
     reset() {
@@ -166,7 +167,7 @@ function tick(state: GameState, heroPath: WorkMovement, guestPath: Movement, man
   const fireWasLit = state.fireHours > 0
   state.fireHours = Math.max(0, state.fireHours - step)
   if (state.fireHours < 1e-8) state.fireHours = 0
-  if (fireWasLit && state.fireHours === 0) notify('Вогнище згасло. Підкиньте дров або хмизу, щоб розпалити його.')
+  if (fireWasLit && state.fireHours === 0) notify('Вогнище згасло. Підкиньте дров, щоб розпалити його.')
   state.stoveHours = Math.max(0, state.stoveHours - step)
   state.torchHours = Math.max(0, state.torchHours - step)
   state.survival.forgeHours = Math.max(0, state.survival.forgeHours - step)

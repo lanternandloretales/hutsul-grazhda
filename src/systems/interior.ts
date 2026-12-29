@@ -47,7 +47,7 @@ export const furnishingPlans = {
   craftMysnyk: plan('mysnyk', 1, 'Змайструвати мисник', 1.5, { logs: 1 }),
   upgradeMysnyk: plan('mysnyk', 2, 'Оздобити мисник', 2, { logs: 1 }, 3),
   craftWheel: plan('wheel', 1, 'Змайструвати прядку', 2, { logs: 1, tools: 1 }),
-  craftZherdka: plan('zherdka', 1, 'Підвісити жердку для одягу', 1, { logs: 1, brush: 1 }),
+  craftZherdka: plan('zherdka', 1, 'Підвісити жердку для одягу', 1, { logs: 1, wood: 1 }),
   craftLoom: plan('loom', 1, 'Змайструвати ткацький верстат', 4, { logs: 3, nails: 2 }),
   buyPokut: plan('pokut', 1, 'Придбати образи для покуті', .5, {}, 9),
   buyRug: plan('rug', 1, 'Придбати килим', .5, {}, 12),
