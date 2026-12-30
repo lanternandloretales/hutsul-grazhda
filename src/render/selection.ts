@@ -60,7 +60,7 @@ export function outline(copies: Sprite[] | undefined, sprite: Sprite, color: num
 }
 
 function marker(parent: Container) {
-  const group = parent.addChild(new Container())
+  const group = parent.addChild(new Container({ visible: false }))
   const ring = group.addChild(new Graphics()
     .ellipse(0, 0, 20, 10).stroke({ width: 5.6, color: 0x211b18, alpha: .58 })
     .ellipse(0, 0, 20, 10).stroke({ width: 3, color: 0xffffff }))
@@ -70,7 +70,7 @@ function marker(parent: Container) {
 
 export class SelectionLayer {
   readonly root = new Container({ eventMode: 'none' })
-  private pool: ReturnType<typeof marker>[] = []
+  private pool = [marker(this.root), marker(this.root)]
   private used = 0
 
   clear() {

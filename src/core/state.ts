@@ -83,7 +83,7 @@ export function newGame(name?: string, preferred: FamilyNames = { spouse: '', da
     lastSpeed: 1,
     fireRemoved: false,
     settings: {
-      freeTime: false, muted: false, musicVolume: .75, ambienceVolume: .45, sfxVolume: .8,
+      freeTime: false, muted: false, musicVolume: .38, ambienceVolume: .45, sfxVolume: .8,
       contrast: .18, sharpness: .65, goalCollapsed: false,
     },
     dynasty: newDynasty(),

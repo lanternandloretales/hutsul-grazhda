@@ -447,8 +447,11 @@ async function start(root: HTMLElement) {
     return
   }
   const view = scene
+  view.camera.onPan = () => {
+    if ((hud.target || hud.selected) && (innerWidth <= 920 || innerHeight <= 520)) hud.closePanel()
+  }
   await campReady
-  await library.preload(pairedSprites)
+  void library.preload(pairedSprites, false)
   view.reset(state)
   view.interior(indoors)
   view.yardSwap(swapping, selectedProp)
@@ -481,7 +484,7 @@ async function start(root: HTMLElement) {
       walking: activity.walking, working: activity.working, quiet: !hud.effectiveSpeed,
     })
     uiTime += elapsed
-    if (uiTime >= .16) {
+    if (uiTime >= .22) {
       uiTime = 0
       hud.updated(state)
     }

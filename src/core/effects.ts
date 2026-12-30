@@ -65,7 +65,6 @@ export function sound(s: Synth, effect: Effect) {
       s.tone(bus, 1574, .23, .039, { delay: .065 })
       break
     case 'feast':
-      for (const [i, hz] of [147, 220, 294, 440].entries())
-        s.tone(bus, hz, .8, .053, { delay: i * .044, partials: [.26, .11] })
+      s.burst(bus, 290, .42, .22, { attack: .06, hold: .22 })
   }
 }

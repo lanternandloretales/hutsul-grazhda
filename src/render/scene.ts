@@ -1,4 +1,4 @@
-import { Application, ColorMatrixFilter, Container, Graphics, Sprite, Texture, type WebGLRenderer } from 'pixi.js'
+import { Application, Container, Graphics, Sprite, Texture, type WebGLRenderer } from 'pixi.js'
 import type { WalkingRoute } from '../core/game'
 import { colors, MovementFeedback } from './feedback'
 import { actorColor, objectColor, outline, SelectionLayer } from './selection'
@@ -59,7 +59,12 @@ class ObjectView {
     if (splashes) this.splashes = Array.from({ length: splashes }, () => spray(sprayLayer))
   }
 
-  stormEffects(storm: Storm, sourceX: number, density: number) {
+  stormEffects(storm: Storm, sourceX: number, density: number, inView: boolean) {
+    if (!inView) {
+      if (this.cast) this.cast.visible = false
+      if (this.splashes) for (const splash of this.splashes) splash.visible = false
+      return
+    }
     const { x, y } = this.root
     const active = this.root.visible && !!this.image
     const wave = storm.time * 3.8 - x * .012 - y * .006
@@ -188,17 +193,19 @@ const sparks = Array.from({ length: 18 }, () => ({ offset: random(), drift: rand
 
 export class Scene {
   private world = new Container()
-  private grade = new ColorMatrixFilter()
+  private swapKey = ""
   private casts = new Container({ eventMode: 'none' })
   private sprayLayer = new Container({ eventMode: 'none' })
   private stormNodes: ObjectView[] = []
   private props = new Container({ sortableChildren: true })
-  private eveningShadows = new Graphics()
+  private eveningShadows = new Container()
   private markers: SelectionLayer
   private feedback: MovementFeedback
   private swapMarkers = new Graphics()
   private atmosphere: Atmosphere
   private flames = new Graphics()
+  private sparks = new Container()
+  private embers: Sprite[] = []
   private room: InteriorView
   private slope?: SeasonalSlope
   private water?: Graphics
@@ -257,17 +264,14 @@ export class Scene {
       ? ({ x, y }) => ({ x: x / mapSize * slope.width, y: y / mapSize * slope.height })
       : project
     this.atmosphere = new Atmosphere(this.toWorld)
+    // Reuse one shade per potential caster, including after crossing dusk during sleep.
+    for (let i = 0; i < trees.length + plots.length + buildingIds.length + 3; i++)
+      this.eveningShadows.addChild(new Sprite({
+        texture: this.atmosphere.softLight, tint: 0x171229, anchor: .5, rotation: .3, visible: false,
+      }))
     this.feedback = new MovementFeedback(this.atmosphere.softLight)
     this.markers = new SelectionLayer()
     this.room = new InteriorView(library, this.atmosphere.softLight)
-    this.grade.matrix = [
-      .970, .100, .010, 0, -.04,
-      .030, 1.04, .010, 0, -.04,
-      .030, .100, .950, 0, -.04,
-      0, 0, 0, 1, 0,
-    ]
-    this.grade.enabled = false
-    this.world.filters = [this.grade]
     if (slope) {
       const bakedDetail = new Container({ eventMode: 'none' })
       const detail = new SlopeTexture(bakedDetail, slope.width, slope.height)
@@ -293,7 +297,13 @@ export class Scene {
     this.atmosphere.hearth.place(hearth.root.x, hearth.root.y - 9 * this.objectScale * fireScale, this.objectScale * fireScale)
     this.flames.scale.set(fireScale)
     this.flames.y = -16 * fireScale
-    hearth.root.addChild(this.flames)
+    flame(this.flames, 0)
+    this.sparks.y = this.flames.y
+    this.sparks.scale.set(fireScale)
+    this.embers = sparks.map((_,i) => this.sparks.addChild(new Sprite({
+      texture:this.atmosphere.softLight, tint:i < 8 ? 0xffc17b : 0xd0d1bc, anchor:.5,
+    })))
+    hearth.root.addChild(this.flames, this.sparks)
     for (const [index, point] of trees.entries()) this.add(treeId(index), point, 100, 30)
     for (const [index, point] of bushes.entries()) this.add(bushId(index), point, 24, 25)
     for (const [index, point] of boulders.entries()) this.add(boulderId(index), point, 27, 23)
@@ -379,7 +389,7 @@ export class Scene {
     await app.init({
       resizeTo: container, backgroundColor: 0x273c32, autoStart: false,
       // The painted map and sprite assets already use filtered textures.
-      antialias: !slope,
+      antialias: false,
       resolution: quality().resolution, autoDensity: true,
       preference: 'webgl', preferWebGLVersion: 2, powerPreference: 'low-power',
     })
@@ -471,6 +481,16 @@ export class Scene {
       this.feedback.update(dt, this.time, this.room.root, this.room.feet ?? state.room.position, route)
       return people
     }
+    const focus = selected ? this.hero : target && this.nodes.get(target)
+    if (focus && (screen.width <= 920 || screen.height <= 520)) {
+      const half = Math.abs(focus.groundWidth) * focus.worldScale / 2
+      const hero = this.hero.root.visible ? this.hero : focus
+      const x = focus.root.x, y = focus.root.y
+      this.camera.frame(screen.width, screen.height, dt,
+        Math.min(x - half, hero.root.x - 26), Math.max(x + half, hero.root.x + 26),
+        Math.min(y + focus.top * focus.worldScale, hero.root.y - 80),
+        Math.max(y + focus.bottom * focus.worldScale, hero.root.y + 10))
+    }
     const { center, scale } = this.camera
     this.atmosphere.budget.sample(dt)
     this.world.scale.set(scale)
@@ -480,7 +500,7 @@ export class Scene {
     this.slopeWater?.update(this.time, this.season, this.storm.rain)
     if (this.water) this.water.alpha = .72 + Math.sin(this.time * 1.25) * .22
     this.markers.clear()
-    this.swapMarkers.clear()
+    this.swapMarkers.visible = this.swapping
     this.renderProps(state, target)
     for (const id of ['woodshed','haystack','garden','orchard']) this.nodes.get(id)!.blend(dt)
     if (this.swapping) this.renderSwap(state)
@@ -533,6 +553,7 @@ export class Scene {
       this.displayMerchant = this.animatePerson(this.merchant, this.displayMerchant, spot, dt)
       if (t === 1) this.faceCamp(this.merchant)
     }
+    const outlined = target ?? this.selectedProp ?? job?.target ?? route?.target ?? this.hovered
     for (const [id, node] of this.nodes) {
       if (!node.root.visible || !node.clickable) continue
       const active = target === id || conversation === id || this.selectedProp === id ||
@@ -543,7 +564,7 @@ export class Scene {
         if (active || hover) this.markers.mark(node.root, Math.max(12 / scale, node.groundWidth * .59 * node.worldScale), actor, this.time, true, scale)
       } else {
         const color = active ? objectColor(id, state.plots[id]?.stage) : hover ? colors.hover : undefined
-        node.glow(color, scale)
+        node.glow(id === outlined ? color : undefined, scale)
         if (active && color) {
           const radius = node.groundWidth * (node.matureTree ? .29 : .53) * node.worldScale
           this.markers.mark(node.root, radius, color, this.time, false, scale)
@@ -662,6 +683,10 @@ export class Scene {
   }
 
   private renderSwap(state: GameState) {
+    const key = [this.camera.scale, this.selectedProp, ...state.yardPropSlots.map(p => p && p + state.buildings[p])].join(',')
+    if (this.swapKey === key) return
+    this.swapKey = key
+    this.swapMarkers.clear()
     const radius = 12 / this.camera.scale
     for (const [index, slot] of yardPropSlots.entries()) {
       const prop = state.yardPropSlots[index]
@@ -835,42 +860,52 @@ export class Scene {
   private effects(state: GameState, { weather, hour: hours }: Presence) {
     const { width, height } = this.app.screen
     const storm = this.storm
-    this.grade.enabled = storm.peak > 0
-    this.grade.alpha = storm.peak
     const sourceX = (width * storm.origin - this.world.x) / this.camera.scale
     this.sprayLayer.position.copyFrom(this.world.position)
     this.sprayLayer.scale.set(this.camera.scale)
     const density = this.atmosphere.budget.count(6)
-    for (const node of this.stormNodes) node.stormEffects(storm, sourceX, density)
-    this.eveningShadows.clear()
+    for (const node of this.stormNodes) {
+      const x = this.world.x + node.root.x * this.camera.scale
+      const y = this.world.y + node.root.y * this.camera.scale
+      const margin = (node.height + node.width + 80) * node.worldScale * this.camera.scale
+      node.stormEffects(storm, sourceX, density, x > -margin && x < width + margin && y > -margin && y < height + margin)
+    }
+    this.eveningShadows.visible = false
     const evening = Math.max(0, 1 - Math.abs(hours - 18.8) / 2.4) * (weather === 'clear' ? 1 : .3)
     if (evening > .02) {
+      this.eveningShadows.visible = true
+      let index = 0
       for (const node of this.nodes.values()) {
         if (!node.root.visible || !node.hasImage || (node.height < 52 && !node.matureTree)) continue
-        const { x, y } = node.root
+        const shade = this.eveningShadows.children[index++] as Sprite
         const reach = node.height * node.worldScale * (.42 + evening * .4)
-        const radius = Math.min(node.groundWidth * .32, reach * .35) * node.worldScale
-        for (let layer = 1; layer <= 3; layer++) {
-          const spread = radius * (1 + layer * .15)
-          this.eveningShadows.poly([x - spread, y, x, y + spread * .45,
-            x + reach, y + reach * .31 + spread * .28, x + reach + spread * .35, y + reach * .31])
-            .fill({ color: 0x252442, alpha: evening * .072 })
-        }
+        shade.visible = true
+        shade.position.set(node.root.x + reach * .42, node.root.y + reach * .13)
+        shade.setSize(reach * 2.3, node.groundWidth * node.worldScale)
+        shade.alpha = evening * .42
       }
+      for (;index < this.eveningShadows.children.length;index++) this.eveningShadows.children[index].visible = false
     }
-    this.flames.clear()
     const time = this.time
     const burning = campfireLit(state)
-    if (burning) {
-      flame(this.flames, time)
+    const hearth = this.nodes.get('fire')!.root
+    const fx = this.world.x + hearth.x * this.camera.scale, fy = this.world.y + hearth.y * this.camera.scale
+    this.sparks.visible = this.flames.visible = burning && fx > -100 && fx < width + 100 && fy > -100 && fy < height + 200
+    if (this.flames.visible) {
+      this.flames.skew.x = Math.sin(time * 11) * .1
+      this.flames.scale.y = fireScale * (1 + Math.sin(time * 9) * .15)
       const count = this.atmosphere.budget.count(sparks.length)
-      for (let index = 0; index < count; index++) {
+      for (let index = 0; index < sparks.length; index++) {
+        const sprite = this.embers[index]
+        sprite.visible = index < count
+        if (!sprite.visible) continue
         const item = sparks[index]
         const phase = (time * (index < 8 ? .63 : .27) + item.offset) % 1
         const sx = Math.sin(phase * 6 + item.offset) * phase * 12 + item.drift * phase * 32
         const sy = -13 - phase * (index < 8 ? 51 : 85)
-        this.flames.circle(sx, sy, index < 8 ? 1.4 - phase : 2 + phase * 7)
-          .fill({ color: index < 8 ? 0xffc17b : 0xd0d1bc, alpha: (1 - phase) * (index < 8 ? .88 : .17) })
+        sprite.position.set(sx,sy)
+        sprite.setSize(index < 8 ? 5 - phase * 3 : 5 + phase * 20)
+        sprite.alpha = (1 - phase) * (index < 8 ? .88 : .17)
       }
     }
     const stage = state.plots.cabin.stage

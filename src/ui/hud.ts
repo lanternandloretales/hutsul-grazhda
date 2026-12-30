@@ -32,6 +32,13 @@ import type { Scene } from '../render/scene'
 import { visitors, WorldOverlay } from './worldOverlay'
 import { NameDialog } from './names'
 
+function attr(node: HTMLElement, key: string, value: string) {
+  if (node.getAttribute(key) !== value) node.setAttribute(key, value)
+}
+function hide(node: HTMLElement, value: boolean) {
+  if (node.hidden !== value) node.hidden = value
+}
+
 type Menu = keyof typeof menus | 'settings' | 'household' | 'chronicle'
 const channels = {
   musicVolume: 'Музика', ambienceVolume: 'Природа й погода', sfxVolume: 'Праця та інтерфейс',
@@ -230,16 +237,21 @@ export class Hud {
   private bookTail?: GameState['chronicle'][number]
   private bookMarkup = ''
   private lastSpeed?: Speed
-  private lastQueue = ''
   private lastStatus?: string
   private notices = 0
   private indoors = false
   get selected() { return this.menu === 'family' }
   target?: string
 
+  private readonly compact = matchMedia('(max-width: 920px), (max-height: 520px)')
+  private readonly fixed = new Map<string, HTMLElement>()
+  private musicLevel = .38
+
   constructor(private root: HTMLElement, private callbacks: HudCallbacks, private library: SpriteLibrary) {
     root.innerHTML = `
       <header class="hud-top wood">
+        <button class="mobile-only mini-speed" data-tempo aria-label="Пауза і швидкість" aria-expanded="false">Ⅱ</button>
+        <button class="mobile-only mini-time" data-clock><strong data-hour></strong><span data-sky></span></button>
         <div class="game-title" aria-label="Гуцульська ґражда"><span class="brand-mark" aria-hidden="true">❖</span><span>Гуцульська <strong>ґражда</strong></span></div>
         <div class="chronicle"><strong data-date></strong><span><span data-season></span><i></i><span data-weather></span><span data-forecast></span></span></div>
         <div class="clock"><span data-sun aria-hidden="true">☀</span><strong data-time></strong></div>
@@ -251,7 +263,7 @@ export class Hud {
           ${button('⚙', 'class="settings-toggle" data-menu="settings" aria-label="Налаштування" aria-expanded="false"')}
         </div>
         <div class="holdings">
-          ${help(art('item_florins', 'holding-icon') + '<span data-money></span>', '1 ринський дорівнює 60 крейцарам. Дрібний обмін у грі враховує чверті крейцара.', 'holding money')}
+          ${help(art('item_florins', 'holding-icon') + '<span data-money></span><span class="mobile-only" data-coins></span>', '1 ринський дорівнює 60 крейцарам. Дрібний обмін у грі враховує чверті крейцара.', 'holding money')}
           ${help('<span aria-hidden="true">✦</span><span class="stat-label">Честь</span><strong data-honor></strong>', 'Честь у горах. Відповіді в розмові з гостем змінюють вашу репутацію.', 'holding')}
           ${help(art(itemArt.logs, 'holding-icon') + `<span class="stat-label">${goods.logs}</span><strong data-logs></strong>`, 'Колоди для будівництва й коління дров.', 'holding timber')}
           ${help(art(itemArt.wood, 'holding-icon') + `<span class="stat-label">${goods.wood}</span><strong data-fuel></strong>`, 'Дрова для вогнища й печі.', 'holding timber')}
@@ -259,8 +271,10 @@ export class Hud {
             (icon(key) ? art(icon(key)!, 'holding-icon') : '▥') + '<strong data-stock="' + key + '"></strong>', goods[key], 'holding ' + key)).join('')}
           ${button('<span aria-hidden="true">♨</span><strong data-food></strong>⌄', 'class="holding dishes" data-meals title="Готова їжа" aria-label="Готова їжа"')}
           ${help(art(itemArt.herbs, 'holding-icon') + '<strong data-stock="herbs"></strong>', goods.herbs, 'holding')}
+          <button class="mobile-only mini-more" data-reserves aria-expanded="false">+ Запаси</button>
         </div>
       </header>
+      <aside class="mini-reserves wood" hidden></aside>
       <div class="field" data-field></div>
       <div class="sleep-shade" data-sleep hidden><div class="wood"><strong data-sleep-time></strong>
         ${button('Прокинутися раніше', 'data-wake')}</div></div>
@@ -293,7 +307,11 @@ export class Hud {
           ${button('✎', 'class="edit-hero" data-edit-name="hero" aria-label="Змінити ім’я героя"')}
           </div>
           <button type="button" class="spouse-card" data-spouse hidden>${portraitCard()}<span data-spouse-name></span></button>
-          <div class="orders" data-queue aria-label="Черга наказів"></div>
+          <div class="orders" data-queue aria-label="Черга наказів">
+            <div class="current-job"><span data-job-status></span><strong data-job-name></strong><div class="job-track" hidden></div></div>
+            <button class="cancel-job" data-cancel="0" aria-label="Скасувати поточну роботу" hidden>×</button>
+            <button class="queue-count" data-queue-list aria-label="Переглянути чергу наказів" hidden></button>
+          </div>
           <nav class="menus" aria-label="Господарство">${Object.entries(menus).map(([key, [icon, label]]) =>
             button(`<span aria-hidden="true">${icon}</span><small>${label}</small>`, `data-menu="${key}" aria-label="${label}" aria-expanded="false"`)).join('')}</nav>
         </div>
@@ -302,9 +320,7 @@ export class Hud {
       <dialog class="name-dialog wood" data-names aria-labelledby="name-title"></dialog>
       <input type="file" accept=".json,application/json" data-import-file hidden>
       <div class="tooltip parchment" data-tooltip role="tooltip" popover="manual"></div>
-      <div class="rotate-cover" data-rotate>
-        <div class="parchment rotate-card"><b aria-hidden="true">↻</b><p>Поверніть телефон горизонтально для кращої гри</p>${button('Продовжити', 'data-dismiss-rotate')}</div>
-      </div>`
+`
     this.panel = this.get('[data-panel]')
     this.overlay = new WorldOverlay(root, this.panel)
     this.guest = this.get('[data-guest]')
@@ -313,6 +329,14 @@ export class Hud {
     this.toast = this.get('[data-toast]')
     this.card = this.get('[data-hero]')
     this.input = this.get('[data-import-file]')
+    const placeHero = () => {
+      this.collapse()
+      const hero = this.get('.hero-card')
+      this.get(this.compact.matches ? '.hud-top' : '.hud-bottom').prepend(hero)
+    }
+    this.compact.addEventListener('change', placeHero)
+    placeHero()
+    this.field.addEventListener('pointerdown', () => { this.collapse(); this.closeTip() })
     library.paint(root)
     this.input.addEventListener('change', () => {
       const file = this.input.files?.[0]
@@ -400,8 +424,9 @@ export class Hud {
     const speed = this.effectiveSpeed
     if (speed === this.lastSpeed) return
     this.lastSpeed = speed
+    this.set('[data-tempo]', speed ? speed + '×' : 'Ⅱ')
     for (const button of this.root.querySelectorAll<HTMLButtonElement>('[data-speed]')) {
-      button.setAttribute('aria-pressed', String(Number(button.dataset.speed) === speed))
+      attr(button, 'aria-pressed', String(Number(button.dataset.speed) === speed))
     }
   }
   get eventOpen() {
@@ -411,7 +436,7 @@ export class Hud {
   }
 
   updated(state: GameState) {
-    this.get('[data-swap]').hidden = this.indoors || !yardProps.some(id => state.buildings[id] > 0)
+    hide(this.get('[data-swap]'), this.indoors || !yardProps.some(id => state.buildings[id] > 0))
     const date = calendar(state.hours)
     const season = this.callbacks.visualSeason()
     const preview = this.atmospherePreview
@@ -425,6 +450,11 @@ export class Hud {
     const omen = until > 2 ? 'Парно перед грозою' : 'З Чорногори суне грозова хмара'
     this.set('[data-forecast]', forecast && next === 'storm' ? omen : forecast ? '→ ' + weatherNames[next] + ' за ' + Math.ceil(until) + ' год' : '')
     this.set('[data-time]', date.time)
+    this.set('[data-hour]', date.time)
+    this.set('[data-sky]', season.slice(0, 3) + ' ' + (weather === 'clear' ? date.night ? '☾' : '☀' :
+      weather === 'snow' ? '❄' : weather === 'storm' ? 'ϟ' : weather === 'rain' ? '☂' : weather === 'wind' ? '≋' : '☁'))
+    this.set('[data-coins]', state.money >= 6000 ? Math.floor(state.money / 60) + 'р' : fmt.format(state.money))
+    this.root.classList.toggle('walking', this.callbacks.moving() || !!state.hero.queue.length)
     this.set('[data-sun]', date.night ? '☾' : '☀')
     const florins = Math.floor(state.money / 60)
     this.set('[data-money]', `${florins ? `${florins} р. ` : ''}${fmt.format(state.money % 60)} кр.`)
@@ -433,22 +463,23 @@ export class Hud {
     this.set('[data-honor]', String(state.honor))
     this.set('[data-logs]', String(state.stock.logs))
     const fuelTip = this.get('[data-fuel]').closest('button')!
-    fuelTip.dataset.tip = goods.wood + ' · запас тепла з паливом ' + Math.floor(heatingHours(state)) + ' год. ' +
+    const fuel = goods.wood + ' · запас тепла з паливом ' + Math.floor(heatingHours(state)) + ' год. ' +
       (hasInterior(state.plots.cabin.stage) ? 'Піч' : 'Вогнище') + ' · без витрат на інші роботи.'
-    fuelTip.setAttribute('aria-label', fuelTip.dataset.tip)
-    if (this.activeTip === fuelTip) this.tooltip.textContent = fuelTip.dataset.tip
+    attr(fuelTip, 'data-tip', fuel)
+    attr(fuelTip, 'aria-label', fuel)
+    if (this.activeTip === fuelTip && this.tooltip.textContent !== fuel) this.tooltip.textContent = fuel
     this.set('[data-fuel]', String(state.stock.wood))
     for (const key of ['stone','nails','rope','hardwood','water','herbs'] as const)
       this.set('[data-stock="' + key + '"]', String(state.stock[key]))
-    this.get('.holding.hardwood').hidden = !state.stock.hardwood
+    hide(this.get('.holding.hardwood'), !state.stock.hardwood)
     const sleep = state.hero.queue[0]
-    this.get('[data-sleep]').hidden = !sleep?.sleepStart
+    hide(this.get('[data-sleep]'), !sleep?.sleepStart)
     if (sleep?.sleepStart) this.set('[data-sleep-time]', '☾ Сон · ' + fmt.format(Math.floor(sleep.progress * 10) / 10) + ' / 7 год')
     this.set('[data-food]', String(foodCount(state.stock)))
-    this.get('[data-meals]').setAttribute('aria-expanded', String(this.target === 'meals'))
+    attr(this.get('[data-meals]'), 'aria-expanded', String(this.target === 'meals'))
     this.set('[data-goal]', nextGoal(state))
-    this.get('[data-goal]').hidden = state.settings.goalCollapsed
-    this.get('[data-goal-toggle]').setAttribute('aria-expanded', String(!state.settings.goalCollapsed))
+    hide(this.get('[data-goal]'), state.settings.goalCollapsed)
+    attr(this.get('[data-goal-toggle]'), 'aria-expanded', String(!state.settings.goalCollapsed))
     const mute = this.get('[data-mute]')
     if (mute.getAttribute('aria-pressed') !== String(state.settings.muted)) {
       mute.setAttribute('aria-pressed', String(state.settings.muted))
@@ -459,10 +490,10 @@ export class Hud {
     this.set('[data-hero-role]', state.dynasty.generation === 1 ? 'Колишній цісарський вояк' : heiress(state) ? 'Ґаздиня' : 'Ґазда')
     this.library.show(this.get('[data-hero] .slot-art'), heroAsset(state, 'portrait', this.eventOpen, season))
     const spouse = this.get<HTMLButtonElement>('[data-spouse]')
-    spouse.hidden = !state.family.spouse
+    hide(spouse, !state.family.spouse)
     if (state.family.spouse) {
       this.set('[data-spouse-name]', state.family.spouse)
-      spouse.setAttribute('aria-label', `Поговорити з ${state.family.spouse}`)
+      attr(spouse, 'aria-label', `Поговорити з ${state.family.spouse}`)
       let image = spouse.querySelector<HTMLImageElement>('.slot-art')
       if (!image) {
         spouse.querySelector('.portrait-card')!.insertAdjacentHTML('beforeend', art(spouseAsset(state, 'portrait', this.eventOpen, season)))
@@ -470,11 +501,12 @@ export class Hud {
       }
       this.library.show(image, spouseAsset(state, 'portrait', this.eventOpen, season))
     }
-    this.card.setAttribute('aria-label', `Вибрати героя (${state.hero.name})`)
+    attr(this.card, 'aria-label', `Вибрати героя (${state.hero.name})`)
     this.updateSpeed()
     for (const key of Object.keys(needs) as Need[]) {
       const row = this.get<HTMLElement>(`[data-need="${key}"]`)
       const value = Math.floor(state.hero.needs[key])
+      if (row.style.getPropertyValue('--value') === value + '%') continue
       row.dataset.tip = needs[key] + ' · ' + value + '%. ' + explanations[key] +
         (key !== 'health' ? ' Нижче 20% погіршується здоров’я, нижче 10% зупиняється важка робота.' : '')
       if (row === this.activeTip) this.tooltip.textContent = row.dataset.tip
@@ -491,9 +523,10 @@ export class Hud {
         : this.selected ? 'Торкніться об’єкта на карті, щоб дати наказ' : 'Торкніться смереки, щоб заготовити деревину'
     if (status !== this.lastStatus) {
       this.lastStatus = status
-      this.get('[data-status]').hidden = !status
+      hide(this.get('[data-status]'), !status)
       this.set('[data-status]', status)
     }
+    if (state.settings.musicVolume) this.musicLevel = state.settings.musicVolume
     this.updateQueue(state)
     this.refreshPanel()
     this.updateSettings(state)
@@ -501,6 +534,9 @@ export class Hud {
 
   private updateSettings(state: GameState) {
     if (this.menu !== 'settings') return
+    const mode = state.settings.muted ? 'silent' : state.settings.musicVolume ? 'all' : 'nature'
+    for (const choice of this.panel.querySelectorAll<HTMLElement>('[data-audio]'))
+      attr(choice, 'aria-pressed', String(choice.dataset.audio === mode))
     for (const slider of this.panel.querySelectorAll<HTMLInputElement>('input[data-setting]')) {
       const key = slider.dataset.setting as Slider
       const value = Math.round(state.settings[key] * 100)
@@ -508,7 +544,7 @@ export class Hud {
       this.set(`[data-setting-value="${key}"]`, `${value}%`)
     }
     for (const button of this.panel.querySelectorAll<HTMLButtonElement>('[data-light]')) {
-      button.setAttribute('aria-pressed', String(button.dataset.light === (this.atmospherePreview.time ?? 'auto')))
+      attr(button, 'aria-pressed', String(button.dataset.light === (this.atmospherePreview.time ?? 'auto')))
     }
   }
 
@@ -536,13 +572,21 @@ export class Hud {
   openTarget(id: string) {
     if (this.target !== id) this.callbacks.sound('paper')
     if (this.target !== id) this.panel.scrollTop = 0
+    this.collapse()
     this.closeTip()
     this.menu = undefined
     this.target = id
     this.refreshPanel()
   }
 
+  private collapse() {
+    hide(this.get('.mini-reserves'), true)
+    this.get('.speeds').classList.remove('expanded')
+    for (const key of ['tempo','reserves','clock']) attr(this.get('[data-' + key + ']'), 'aria-expanded', 'false')
+  }
+
   closePanel() {
+    this.collapse()
     this.closeTip()
     this.target = this.menu = undefined
     this.marketView = undefined
@@ -556,7 +600,7 @@ export class Hud {
     delete this.atmospherePreview.season
     this.lastSpeed = undefined
     this.weddingNaming = false
-    this.card.setAttribute('aria-pressed', 'false')
+    attr(this.card, 'aria-pressed', 'false')
     this.debugFeast = 'christmas'
     this.toast.hidden = true
     this.get('[data-feedback]').replaceChildren()
@@ -577,14 +621,6 @@ export class Hud {
   }
 
   notify(message: string) {
-    if (/^\+\d+ |^Вітаємо!/.test(message)) {
-      const entry = document.createElement('div')
-      entry.className = 'wood'
-      entry.textContent = message
-      this.get('[data-feedback]').append(entry)
-      window.setTimeout(() => entry.remove(), message.startsWith('+') ? 1800 : 5000)
-      return
-    }
     const current = ++this.notices
     this.toast.textContent = message
     this.toast.hidden = false
@@ -817,7 +853,7 @@ export class Hud {
   interior(indoors: boolean) {
     this.indoors = indoors
     this.closePanel()
-    this.get('[data-outside]').hidden = !indoors
+    hide(this.get('[data-outside]'), !indoors)
     this.set('[data-location]', indoors ? 'У хаті' : 'Подвір’я біля потічка')
   }
 
@@ -825,7 +861,7 @@ export class Hud {
     const swap = this.get<HTMLButtonElement>('[data-swap]')
     swap.textContent = active ? 'Завершити обмін' : 'Поміняти місцями'
     swap.setAttribute('aria-pressed', String(active))
-    this.get('[data-reset-yard]').hidden = !active
+    hide(this.get('[data-reset-yard]'), !active)
     if (active) this.notify(selected ? `${buildings[selected].name} · торкніться іншої точки або предмета.` : 'Торкніться предмета, який хочете пересунути.')
   }
 
@@ -842,16 +878,16 @@ export class Hud {
   refreshPanel(force = false) {
     const state = this.callbacks.state()
     const currentMenu = this.menu
-    this.card.setAttribute('aria-pressed', String(this.selected))
+    attr(this.card, 'aria-pressed', String(this.selected))
     for (const control of this.root.querySelectorAll<HTMLButtonElement>('[data-menu]')) {
-      control.setAttribute('aria-expanded', String(control.dataset.menu === currentMenu))
+      attr(control, 'aria-expanded', String(control.dataset.menu === currentMenu))
     }
-    this.panel.classList.toggle('world-card', !!this.worldTarget)
+    this.panel.classList.toggle('world-card', !!this.worldTarget || !!(this.compact.matches && (this.selected || this.indoors && this.target && Object.hasOwn(interiorTargets, this.target))))
     if (!this.worldTarget) {
       this.panel.style.removeProperty('transform')
       this.panel.style.removeProperty('max-height')
     }
-    this.panel.hidden = !this.target && !currentMenu
+    hide(this.panel, !this.target && !currentMenu)
     if (this.panel.hidden) return
     if (currentMenu === 'saves' && !force && this.panelMarkup.includes('class="save-slots"')) return
     const content = this.target ? this.targetMarkup(state, this.target) : this.menuMarkup(state, currentMenu!)
@@ -861,7 +897,7 @@ export class Hud {
       if (this.activeTip && this.panel.contains(this.activeTip)) this.closeTip()
       const scroll = this.panel.scrollTop
       this.panelMarkup = content
-      this.panel.innerHTML = content
+      this.panel.replaceChildren(document.createRange().createContextualFragment(content))
       for (const control of this.panel.querySelectorAll<HTMLSelectElement>('select[data-preview]')) {
         control.value = this.atmospherePreview[control.dataset.preview as keyof AtmospherePreview] ?? ''
       }
@@ -1002,6 +1038,11 @@ export class Hud {
         ${button('Вільний хід часу · ' + (state.settings.freeTime ? 'увімкнено' : 'вимкнено'), 'data-free-time role="switch" aria-checked="' + state.settings.freeTime + '"')}
         <small>Тактичний час зупиняється, коли герой виконав усі накази.</small></div><fieldset class="atmosphere-settings">
         <legend>Звук</legend>
+        <div class="sound-modes">
+          <button data-audio="all">Музика та природа</button>
+          <button data-audio="nature">Лише жива природа</button>
+          <button data-audio="silent">Без звуку</button>
+        </div>
         ${Object.entries(channels).map(([key, label]) => `
           <label for="${key}">${label} <output data-setting-value="${key}"></output></label>
           <input id="${key}" type="range" min="0" max="100" step="1" data-setting="${key}">`).join('')}
@@ -1277,18 +1318,19 @@ export class Hud {
     const { hero } = state
     const head = hero.queue[0]
     const jobStatus = head?.progress ? head.action === 'sleep' ? 'Сон' : 'Робота' : 'У дорозі'
-    const heroLabel = escapeText(hero.name)
-    const markup = head ? `<div class="current-job"><span>${heroLabel} · Наказ · ${jobStatus}</span>
-      <strong>${actions[head.action].name}</strong><div class="job-track"></div></div>
-      ${button('×', 'class="cancel-job" data-cancel="0" aria-label="Скасувати поточну роботу"')}
-      ${hero.queue.length > 1 ? button(`+${hero.queue.length - 1}`, 'class="queue-count" data-queue-list aria-label="Переглянути чергу наказів"') : ''}`
-      : `<div class="current-job"><span>${heroLabel} · Черга наказів</span><strong>${this.callbacks.moving() ? 'У дорозі' : state.speed ? 'Вільний' : 'Пауза · чекає наказу'}</strong></div>`
-    const queue = this.get('[data-queue]')
-    if (markup !== this.lastQueue) {
-      this.lastQueue = markup
-      queue.innerHTML = markup
+    this.set('[data-job-status]', hero.name + (head ? ' · Наказ · ' + jobStatus : ' · Черга наказів'))
+    this.set('[data-job-name]', head ? actions[head.action].name :
+      this.callbacks.moving() ? 'У дорозі' : state.speed ? 'Вільний' : 'Пауза · чекає наказу')
+    this.get('[data-queue]').classList.toggle('busy', !!head)
+    hide(this.get('.cancel-job'), !head)
+    hide(this.get('.queue-count'), hero.queue.length < 2)
+    if (hero.queue.length > 1) this.set('.queue-count', '+' + (hero.queue.length - 1))
+    const track = this.get('.job-track')
+    hide(track, !head)
+    if (head) {
+      const value = Math.floor(head.progress / actions[head.action].hours * 100) + '%'
+      if (track.style.getPropertyValue('--progress') !== value) track.style.setProperty('--progress', value)
     }
-    if (head) queue.querySelector<HTMLElement>('.job-track')?.style.setProperty('--progress', `${Math.floor(head.progress / actions[head.action].hours * 100)}%`)
   }
 
   private onClick(event: MouseEvent) {
@@ -1302,6 +1344,31 @@ export class Hud {
     if (!button) return
     const d = button.dataset
     const state = this.callbacks.state()
+    if (d.audio) {
+      const { ambienceVolume, sfxVolume } = state.settings
+      this.callbacks.settings(d.audio === 'silent' ? { muted: true } : {
+        muted: false, musicVolume: d.audio === 'all' ? this.musicLevel : 0,
+        ambienceVolume: ambienceVolume || .45, sfxVolume: sfxVolume || .8,
+      })
+      return
+    }
+    if ('reserves' in d || 'tempo' in d || 'clock' in d) {
+      const opening = button.getAttribute('aria-expanded') !== 'true'
+      this.closePanel()
+      if (!opening) return
+      attr(button, 'aria-expanded', 'true')
+      if ('tempo' in d) this.get('.speeds').classList.add('expanded')
+      else {
+        const tray = this.get('.mini-reserves')
+        const stock = (['logs','stone','nails','rope','hardwood','water','herbs'] as const)
+          .map(key => goods[key] + ' · ' + state.stock[key])
+        tray.textContent = ('clock' in d ? ['date','season','weather','forecast'].map(key => this.get('[data-' + key + ']').textContent).filter(Boolean)
+          : [this.get('[data-money]').textContent, ...stock, 'Честь · ' + state.honor]).join('   •   ')
+        tray.hidden = false
+      }
+      return
+    }
+    if (this.compact.matches) this.collapse()
     if (d.tip) {
       if (button === this.activeTip && this.pinnedTip) this.closeTip()
       else this.showTip(button, true)
@@ -1425,7 +1492,6 @@ export class Hud {
     else if ('talk' in d) this.callbacks.converse('guest')
     else if (d.reply) this.callbacks.guest(d.reply as Reply)
     else if ('dismissWildlife' in d) this.dismissWildlife()
-    else if ('dismissRotate' in d) this.get('[data-rotate]').hidden = true
     else if ('closeGuest' in d) this.closeStory()
   }
 
@@ -1454,7 +1520,7 @@ export class Hud {
     this.closeTip()
     this.activeTip = button
     this.pinnedTip = pinned
-    button.setAttribute('aria-expanded', 'true')
+    attr(button, 'aria-expanded', 'true')
     this.tooltip.textContent = button.dataset.tip ?? ''
     this.tooltip.showPopover()
     const box = button.getBoundingClientRect()
@@ -1473,7 +1539,11 @@ export class Hud {
   }
 
   private get<T extends HTMLElement = HTMLElement>(selector: string) {
-    return this.root.querySelector<T>(selector)!
+    const cached = this.fixed.get(selector)
+    if (cached) return cached as T
+    const node = this.root.querySelector<T>(selector)!
+    if (node && !node.closest('[data-panel],dialog')) this.fixed.set(selector, node)
+    return node
   }
 
   private set(selector: string, value: string) {

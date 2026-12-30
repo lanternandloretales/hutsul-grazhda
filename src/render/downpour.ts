@@ -66,24 +66,30 @@ export class Downpour {
     }
     this.ground.visible = s.rain + s.mist + s.steam > 0
     if (!this.ground.visible) return
+    const { position, scale } = this.ground.parent!
+    const visible = (p: Point, radius: number) => {
+      const x = position.x + p.x * scale.x, y = position.y + p.y * scale.y
+      const margin = radius * scale.x
+      return x > -margin && x < width + margin && y > -margin && y < height + margin
+    }
     const limit = this.budget.count(this.rings.length)
     for (let i = 0; i < this.rings.length; i++) {
       const trail = this.trails[i], ring = this.rings[i], mist = this.mist[i]
       const age = wrap(i * .618 + s.time * 2.9)
-      trail.view.visible = i < limit && age < .57 && s.rain > 0
+      trail.view.visible = i < limit && age < .57 && s.rain > 0 && visible(trail.point, 24)
       if (trail.view.visible) {
         trail.view.position.set(trail.point.x + 9 * Math.sin(i + Math.floor(s.time * 2.9 + i * .618)), trail.point.y)
         trail.view.scale.set(.5 + age * 2)
         trail.view.alpha = s.rain * (.6 - age)
       }
-      ring.view.visible = i < limit && s.rain > 0
+      ring.view.visible = i < limit && s.rain > 0 && visible(ring.point, 16)
       if (ring.view.visible) {
         const ripple = wrap(i * .71 + s.time * 1.83)
         ring.view.position.copyFrom(ring.point)
         ring.view.scale.set(.2 + ripple * 1.26)
         ring.view.alpha = s.rain * .66 * (1 - ripple)
       }
-      mist.view.visible = i < limit && s.mist > 0
+      mist.view.visible = i < limit && s.mist > 0 && visible(mist.point, 200)
       if (mist.view.visible) {
         const rise = wrap(i * .37 + s.time * .16)
         mist.view.position.set(mist.point.x + 43 * rise, mist.point.y - rise * 44)

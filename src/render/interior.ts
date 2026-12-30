@@ -114,11 +114,11 @@ export class InteriorView {
     time = 0, hover?: string, selected = false, approach?: string, conversation?: string) {
     const job = state.hero.queue[0]
     if (job && isFurnishingAction(job.action)) this.library.get(crafted[job.action], true)
-    const compact = width <= 900 || height <= 520
-    const top = width <= 829 ? 104 : compact ? 58 : width >= 1600 ? 92 : 82
-    const bottom = width <= 520 ? 134 : compact ? 74 : width >= 1600 ? 142 : 122
-    const available = Math.max(100, height - top - bottom)
-    const usableWidth = width >= 700 && target ? width - 346 : width
+    const compact = width <= 920 || height <= 520
+    const top = compact ? 50 : width >= 1600 ? 92 : 82
+    const bottom = compact ? 54 : width >= 1600 ? 142 : 122
+    const available = Math.max(100, height - top - (compact && target && height > width ? height * .34 : bottom))
+    const usableWidth = !target ? width : compact ? width - (width > height ? Math.min(268, width * .38) : 0) : width - 346
     const shell: Slot = roomLevel(state) === 1 ? [410, 444, 547, 416] : [410, 446, 584, 425]
     const scale = Math.min((usableWidth - 8) / shell[2], available / shell[3])
     this.root.scale.set(scale)
@@ -195,7 +195,8 @@ export class InteriorView {
         }
       } else {
         const color = active ? colors.work : hover === id ? colors.hover : undefined
-        const copies = outline(this.outlines.get(id), sprite, color, scale)
+        const outlined = target ?? approach ?? workTarget ?? hover
+        const copies = outline(this.outlines.get(id), sprite, outlined === id ? color : undefined, scale)
         if (copies) this.outlines.set(id, copies)
         if (active && sprite.visible) this.markers.mark(sprite, sprite.width * .54, colors.work, time, false, scale)
       }

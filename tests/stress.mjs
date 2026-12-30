@@ -10,7 +10,7 @@ try {
     const page = await browser.newPage({ viewport:{width,height}, hasTouch: width===844, isMobile:width===844 })
     const cdp = await page.context().newCDPSession(page)
     const errors = []
-    page.on('pageerror',e=>errors.push(e.message))
+    page.on('pageerror',e=>{if(!errors.length)console.error(e);errors.push(e.message)})
     page.on('console',m=>{ if (m.type()==='error') errors.push(m.text()) })
     page.setDefaultTimeout(60000)
     const loc = selector => page.locator(selector)
@@ -24,10 +24,11 @@ try {
       const {dateHours} = await import('/src/core/calendar.ts')
       const render = Scene.prototype.render
       Scene.prototype.render = function(...args) {
-        render.apply(this,args)
+        const frame = render.apply(this,args)
         window.view = this
         window.preview = args[6]
         window.farm = args[0]
+        return frame
       }
       const s = newGame('Лук’ян')
       s.speed = 0
@@ -61,7 +62,7 @@ try {
     }
     async function check(label) {
       assert.ok(await loc('.holdings').evaluate(el=>{
-        if (el.textContent.includes('aria-') || el.querySelectorAll('button').length!==11) return false
+        if (el.textContent.includes('aria-') || el.querySelectorAll('button.holding').length!==11 || !el.querySelector('[data-reserves]')) return false
         el.scrollLeft=el.scrollWidth
         const accessible = el.lastElementChild.getBoundingClientRect().right <= el.getBoundingClientRect().right + 1
         el.scrollLeft=0
@@ -73,7 +74,9 @@ try {
           const r = el.getBoundingClientRect()
           if (!r.width || !r.height) continue
           if (el.matches('button,select,summary')) {
-            if (r.width<43.99 || r.height<43.99) bad.push([el.outerHTML.slice(0,60),r.width,r.height])
+            const compact = innerWidth <= 920 || innerHeight <= 520
+            const min = compact && el.closest('.hud-top') ? 30 : compact && el.closest('.menus') ? 40 : 44
+            if (r.width<min-.01 || r.height<min-.01) bad.push([el.outerHTML.slice(0,60),r.width,r.height])
           } else if (r.left<0 || r.top<0 || r.right>innerWidth+1 || r.bottom>innerHeight+1 || el.scrollWidth>el.clientWidth+1 && !el.matches('.holdings')) {
             bad.push([el.className,r.toJSON(),el.scrollWidth])
           }
@@ -99,13 +102,14 @@ try {
     await load(save)
     await click('[data-menu=store]')
     await check('store')
+    await click('[data-panel] [data-close]')
     await click('[data-menu=home]')
     await click('[data-site=cabin]')
     await loc('[data-inside]').waitFor()
     await page.waitForTimeout(800)
     await check('yard')
     await click('[data-inside]')
-    await page.waitForFunction(()=>['shell','elder','spouse','loom','table','stove','provisions','cat'].every(id=>window.view.room.pieces.get(id)?.visible))
+    await page.waitForFunction(()=>['shell','elder','spouse','loom','table','stove','provisions','cat_sleep'].every(id=>window.view.room.pieces.get(id)?.visible))
     await check('room')
     assert.ok(await page.evaluate(()=>{
       const room=window.view.room
@@ -136,15 +140,24 @@ try {
         await page.evaluate(i=>{
           window.preview.season = ['Зима','Весна','Літо','Осінь'][i%4]
           window.preview.time = ['night','morning','day','evening'][i%4]
+        },i)
+        // Let the destination season render outdoors as well as indoors.
+        // Otherwise a seasonal sprite may be requested for the first time after warm-up.
+        await page.waitForFunction(()=>view.season===preview.season && view.slope.fade===1 && !view.library.loading && !view.library.queue.length)
+        await page.evaluate(()=>{
           document.querySelector('[data-menu=home]').click()
           document.querySelector('[data-inside]').click()
-        },i)
-        await page.waitForFunction(()=>window.view.room.root.visible && window.view.season===window.preview.season && window.view.slope.fade===1)
+        })
+        await page.waitForFunction(()=>view.room.root.visible && !view.library.loading && !view.library.queue.length)
         await page.evaluate(()=>document.querySelector('[data-outside]').click())
         await page.waitForFunction(()=>window.view.world.visible && window.view.nodes.get('cabin').hasImage)
         await page.waitForFunction(()=>window.view.nodes.get('sheep').root.visible === (window.preview.season !== 'Зима'))
       }
       async function sample() {
+        // Compare the same settled state. An immediate 25-frame sample after
+        // a season bake also measures shader warm-up and the GPU upload.
+        await page.waitForFunction(()=>!view.library.loading && !view.library.queue.length && !view.slope.warming.size)
+        await page.waitForTimeout(1000)
         await cdp.send('HeapProfiler.collectGarbage')
         const {usedSize} = await cdp.send('Runtime.getHeapUsage')
         const {jsEventListeners} = await cdp.send('Memory.getDOMCounters')
@@ -153,15 +166,15 @@ try {
         const counts = await page.evaluate(async ()=>{
           const v = window.view
           const stamps = []
-          for(let i=0;i<26;i++) stamps.push(await new Promise(requestAnimationFrame))
+          for(let i=0;i<122;i++) stamps.push(await new Promise(requestAnimationFrame))
           const intervals = stamps.slice(1).map((t,i)=>t-stamps[i]).sort((a,b)=>a-b)
           return {ticker:v.app.ticker.count,taps:v.app.stage.listenerCount('pointertap'),world:v.world.listenerCount('pointertap'),
-            pieces:v.room.pieces.size, nodes:v.nodes.size,textures:v.library.textures.size, fps:Math.round(10000/intervals[12])/10}
+            keys:[...v.library.textures.keys()].sort(), pieces:v.room.pieces.size, nodes:v.nodes.size,textures:v.library.textures.size, fps:Math.round(10000/intervals[60])/10}
         })
         return {...counts, pointerdown:result.value, listeners:jsEventListeners,heapMiB:Math.round(usedSize/104857.6)/10}
       }
       for (let i=1;i<=4;i++) await cycle(i)
-      const before=await sample()
+      const {keys:initialKeys,...before}=await sample()
       console.log(width,'warm',before)
       for (let i=1;i<=30;i++) {
         await cycle(i)
@@ -169,9 +182,10 @@ try {
       }
       await page.evaluate(()=>{window.preview.season='Зима'; window.preview.time='night'})
       await page.waitForFunction(()=>window.view.season==='Зима' && window.view.slope.fade===1)
-      const after=await sample()
+      const {keys:finalKeys,...after}=await sample()
       console.log(width,'after',after)
-      for (const key of ['pointerdown','ticker','taps','world','pieces','nodes']) assert.deepEqual(after[key],before[key],key)
+      assert.deepEqual(finalKeys,initialKeys,'sprite cache changed after warm-up')
+      for (const key of ['pointerdown','ticker','taps','world','pieces','nodes','textures']) assert.deepEqual(after[key],before[key],key)
       assert.ok(after.heapMiB < before.heapMiB+8 && after.listeners<=before.listeners+4)
       assert.ok(after.fps>=before.fps*.7,'sustained FPS loss')
     }

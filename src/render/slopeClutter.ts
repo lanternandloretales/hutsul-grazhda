@@ -78,13 +78,14 @@ function makePatches(width: number, height: number): Patch[] {
   return patches.sort((a, b) => a.y - b.y)
 }
 
+const detailScale = .5
 function paintPatch(ctx: CanvasRenderingContext2D, patch: Patch, season: Season) {
   const random = generator(patch.seed)
   const palette = tones[season]
   const { x, y, kind } = patch
-  const size = (.55 + y / ctx.canvas.height * .65) * (.65 + random() * .75)
+  const size = (.55 + y * detailScale / ctx.canvas.height * .65) * (.65 + random() * .75)
   const variant = random()
-  ctx.setTransform(size, 0, 0, size, x, y)
+  ctx.setTransform(size * detailScale, 0, 0, size * detailScale, x * detailScale, y * detailScale)
   ctx.globalAlpha = .42 + random() * .23
   ctx.lineCap = 'round'
 
@@ -200,12 +201,12 @@ export class SlopeClutter {
   private key = ''
 
   constructor(ground: Container, private readonly width: number, private readonly height: number) {
-    this.canvas.width = width
-    this.canvas.height = height
+    this.canvas.width = width * detailScale
+    this.canvas.height = height * detailScale
     this.ctx = this.canvas.getContext('2d')!
     this.source = new CanvasSource({ resource: this.canvas, autoGenerateMipmaps: true })
     this.patches = makePatches(width, height)
-    ground.addChild(new Sprite({ texture: new Texture({ source: this.source }), eventMode: 'none' }))
+    ground.addChild(new Sprite({ texture: new Texture({ source: this.source }), eventMode: 'none' })).scale.set(1 / detailScale)
   }
 
   update(state: GameState, season: Season, footprints: string) {
@@ -217,7 +218,7 @@ export class SlopeClutter {
     const ctx = this.ctx
     ctx.clearRect(0, 0, this.width, this.height)
     for (const patch of this.patches) paintPatch(ctx, patch, season)
-    ctx.resetTransform()
+    ctx.setTransform(detailScale, 0, 0, detailScale, 0, 0)
     ctx.globalAlpha = 1
     ctx.globalCompositeOperation = 'destination-out'
     ctx.fillStyle = '#000'

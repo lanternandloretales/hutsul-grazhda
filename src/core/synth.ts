@@ -38,6 +38,7 @@ function impulse(ctx: AudioContext, room: boolean) {
 export class Synth {
   readonly ctx: AudioContext
   readonly music: GainNode
+  readonly score: GainNode
   readonly ambience: GainNode
   readonly sfx: GainNode
   readonly outside: GainNode
@@ -87,7 +88,14 @@ export class Synth {
       node.connect(wet).connect(send)
       return node
     }
-    this.music = bus(.44)
+    this.music = bus(.52)
+    this.score = ctx.createGain()
+    const felt = this.filter('lowpass', 1550, -4)
+    const body = this.filter('peaking', 285, .8)
+    body.gain.value = 2.5
+    const presence = this.filter('peaking', 1850, .9)
+    presence.gain.value = -5
+    this.score.connect(body).connect(presence).connect(felt).connect(this.music)
     this.ambience = bus(.19)
     this.sfx = bus(.23)
     this.outside = ctx.createGain()
@@ -166,10 +174,12 @@ export class Synth {
     this.scene(false)
   }
 
-  private track(source: AudioScheduledSourceNode, end: number) {
+  private track(source: AudioScheduledSourceNode, end: number, ...nodes: AudioNode[]) {
     this.sources.add(source)
     source.onended = () => {
       source.disconnect()
+      for (const node of nodes) node.disconnect()
+      source.onended = null
       this.sources.delete(source)
     }
     source.stop(end)
@@ -189,8 +199,39 @@ export class Synth {
       const panner = this.ctx.createStereoPanner()
       panner.pan.value = options.pan
       gain.connect(panner).connect(bus)
+      return [gain, panner] as const
     } else gain.connect(bus)
-    return gain
+    return [gain] as const
+  }
+
+  // A fractional delay compensates for the half-sample phase of the two-tap
+  // damping filter. Render a short string at 22 kHz, once per pluck.
+  pluck(hz: number, duration: number, volume: number, delay: number, pan: number) {
+    const rate = 22050
+    const buffer = this.ctx.createBuffer(1, Math.ceil(rate * duration), rate)
+    const data = buffer.getChannelData(0)
+    const period = rate / hz - .5
+    const n = Math.floor(period), fraction = period - n
+    let mean = 0
+    for (let i = 0; i <= n; i++) {
+      data[i] = random(-1, 1) * .4 + .6 * Math.sin(2 * Math.PI * i / period)
+      mean += data[i]
+    }
+    for (let i = 0; i <= n; i++) data[i] -= mean / (n + 1)
+    let previous = 0
+    const decay = Math.exp(-2.1 / hz)
+    for (let i = n + 1; i < data.length; i++) {
+      const input = data[i - n] * (1 - fraction) + data[i - n - 1] * fraction
+      data[i] = .5 * decay * (input + previous)
+      previous = input
+    }
+    const source = this.ctx.createBufferSource()
+    source.buffer = buffer
+    const at = this.ctx.currentTime + delay
+    const env = this.envelope(this.score, at, duration, volume, { attack: .018, hold: .55, pan })
+    source.connect(env[0])
+    source.start(at)
+    this.track(source, at + duration, ...env)
   }
 
   burst(bus: AudioNode, hz: number, duration: number, volume: number, options: Envelope & { q?: number } = {}) {
@@ -198,10 +239,11 @@ export class Synth {
     const source = this.ctx.createBufferSource()
     source.buffer = this.noise
     source.loop = true
-    source.connect(this.filter('bandpass', hz, options.q ?? .85))
-      .connect(this.envelope(bus, at, duration, volume, options))
+    const band = this.filter('bandpass', hz, options.q ?? .85)
+    const env = this.envelope(bus, at, duration, volume, options)
+    source.connect(band).connect(env[0])
     source.start(at, random(0, 4))
-    this.track(source, at + duration)
+    this.track(source, at + duration, band, ...env)
   }
 
   tone(bus: AudioNode, hz: number, duration: number, volume: number, options: Tone = {}) {
@@ -227,10 +269,11 @@ export class Synth {
       depth.gain.linearRampToValueAtTime(12, at + .3)
       lfo.connect(depth).connect(osc.detune)
       lfo.start(at)
-      this.track(lfo, at + duration)
+      this.track(lfo, at + duration, depth)
     }
-    osc.connect(this.envelope(bus, at, duration, volume, options))
+    const env = this.envelope(bus, at, duration, volume, options)
+    osc.connect(env[0])
     osc.start(at)
-    this.track(osc, at + duration)
+    this.track(osc, at + duration, ...env)
   }
 }

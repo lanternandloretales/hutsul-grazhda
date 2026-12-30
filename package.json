@@ -4,6 +4,10 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "optimize-assets": "node optimize-assets.mjs",
+    "predev": "npm run optimize-assets",
+    "prebuild": "npm run optimize-assets",
+    "test:release": "node tests/release.mjs",
     "dev": "vite",
     "test": "vitest run",
     "test:stress": "node tests/stress.mjs",
@@ -16,6 +20,7 @@
   "devDependencies": {
     "@playwright/test": "^1.66.1",
     "@webgpu/types": "^0.1.74",
+    "sharp": "^0.34.5",
     "typescript": "~5.9.3",
     "vite": "^7.2.2",
     "vitest": "^3.2.7"

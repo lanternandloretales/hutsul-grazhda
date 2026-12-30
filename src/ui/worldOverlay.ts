@@ -32,6 +32,10 @@ function progress(state: GameState, id: string) {
 }
 
 export class WorldOverlay {
+  private sizes = new WeakMap<Element, ResizeObserverSize>()
+  private observer = new ResizeObserver(entries => {
+    for (const entry of entries) this.sizes.set(entry.target, entry.borderBoxSize[0])
+  })
   private header: HTMLElement
   private footer: HTMLElement
   private workers: HTMLElement[] = []
@@ -41,11 +45,13 @@ export class WorldOverlay {
   constructor(root: HTMLElement, private panel: HTMLElement) {
     this.header = root.querySelector('.hud-top')!
     this.footer = root.querySelector('.hud-bottom')!
+    for (const node of [this.header, this.footer, panel]) this.observer.observe(node)
     // No worker portraits are shipped. Keep their own names attached to their work sites.
     for (const _ of Object.keys(contracts)) {
       const tag = document.createElement('span')
       tag.className = 'world-label stage-progress worker'
       tag.hidden = true
+      this.observer.observe(tag)
       root.append(tag)
       this.workers.push(tag)
     }
@@ -61,6 +67,7 @@ export class WorldOverlay {
       bar.append(chip)
       this.chips.set(id, chip)
       label.classList.add('world-label')
+      this.observer.observe(label)
       root.append(label)
       this.labels.set(id, label)
     }
@@ -69,76 +76,67 @@ export class WorldOverlay {
       label.className = 'world-label stage-progress'
       label.dataset.progress = id
       label.hidden = true
+      this.observer.observe(label)
       root.append(label)
       this.labels.set(id, label)
     }
   }
 
   update(scene: Scene, state: GameState, target?: string) {
-    const width = scene.app.screen.width
-    const top = this.header.offsetTop + this.header.offsetHeight + 5
-    const bottom = this.footer.getBoundingClientRect().top - 5
+    const { width, height } = scene.app.screen
+    const compact = width <= 920 || height <= 520
+    const top = (this.sizes.get(this.header)?.blockSize ?? 65) + 18
+    const bottom = height - (this.sizes.get(this.footer)?.blockSize ?? 100) - 22
+    const occupied: { x:number; y:number; w:number; h:number }[] = []
+    const panel = this.panel
+    if (target && !compact) {
+      const bounds = scene.screenBounds(target)
+      if (bounds) {
+        const w = this.sizes.get(panel)?.inlineSize ?? 276
+        const h = this.sizes.get(panel)?.blockSize ?? 280
+        const hero = scene.screenBounds('hero')
+        const right = Math.max(bounds.right, hero?.right ?? 0) + 12
+        const left = Math.min(bounds.left, hero?.left ?? width) - w - 12
+        const x = right + w <= width - 6 ? right : left >= 6 ? left :
+          bounds.x < width / 2 ? width - w - 6 : 6
+        const y = clamp((bounds.top + bounds.bottom - h) / 2, top + 44, bottom - h)
+        occupied.push({x,y,w,h})
+        move(panel, x, y)
+      }
+    }
+    const place = (label: HTMLElement, x: number, y: number, text?: string) => {
+      if (text && label.textContent !== text) label.textContent = text
+      const size = this.sizes.get(label)
+      const w = size?.inlineSize || 112, h = size?.blockSize || 32
+      const left = clamp(x - w / 2, 4, width - w - 4)
+      let above = y - h
+      for (const r of occupied)
+        if (left < r.x+r.w+3 && left+w+3 > r.x && above < r.y+r.h+3 && above+h+3 > r.y)
+          above = r.y-h-4
+      const hide = x < 0 || x > width || above < top || y > bottom
+      if (label.hidden !== hide) label.hidden = hide
+      if (hide) return
+      move(label, left, above)
+      occupied.push({ x:left, y:above, w, h })
+    }
     this.workers.forEach((tag, i) => {
       const p = scene.workerPosition(state, i)
-      tag.hidden = !p || p.y < top || p.y > bottom - 23 || p.x < 0 || p.x > width
-      if (!p || tag.hidden) return
+      if (!p) { if (!tag.hidden) tag.hidden = true; return }
       const {contract, hand} = state.dynasty.workers[i]
-      const title = contracts[contract].name + (hand.job ? ' · ' + duties[hand.job.duty] : '')
-      if (tag.textContent !== title) tag.textContent = title
-      const half = tag.offsetWidth / 2
-      tag.style.transform = 'translate(' + Math.round(clamp(p.x,half,width-half)-half) + 'px,' + Math.round(p.y) + 'px)'
+      place(tag,p.x,p.y+20,contracts[contract].name + (hand.job ? ' · ' + duties[hand.job.duty] : ''))
     })
-    let labelHeight = 0
-    let previousVisitorRight = 0
-    let previousVisitorY = -Infinity
     for (const [id, label] of this.labels) {
       const chip = this.chips.get(id)
       const stage = chip ? undefined : progress(state, id)
       const bounds = chip || stage ? scene.screenBounds(id) : undefined
       if (chip && chip.hidden !== !bounds) chip.hidden = !bounds
-      const hide = !bounds || bounds.x < 0 || bounds.x > width || bounds.top < top || bounds.top > bottom
-      if (label.hidden !== hide) label.hidden = hide
-      if (label.hidden || !bounds) continue
-      if (stage && label.textContent !== stage) label.textContent = stage
-      const half = label.offsetWidth / 2
-      let x = bounds.x
-      let y = bounds.top - 3
-      if (chip) {
-        // Leave the hero and fire tappable even when all three visitors are present.
-        if (id === 'elder') x -= 16
-        if (id === 'merchant' && width <= 900) y -= 18
-        if (id === 'guest') x += half + (width <= 900 ? 74 : 20)
-        if (y - previousVisitorY < 47) x = Math.max(x, previousVisitorRight + 4 + half)
-        if (x + half > width - 4 && previousVisitorRight > width - 2 * half - 8) y = previousVisitorY - 48
-        previousVisitorRight = x + half
-        previousVisitorY = y
-      }
-      if (y - label.offsetHeight < top) { label.hidden = true; continue }
-      if (target === id) labelHeight = label.offsetHeight + bounds.top - y
-      x = clamp(x, half + 4, width - half - 4)
-      label.style.transform = `translate(${Math.round(x)}px,${Math.round(y)}px) translate(-50%,-100%)`
+      if (!bounds) { if (!label.hidden) label.hidden = true; continue }
+      place(label, bounds.x + (id === 'elder' ? -16 : id === 'guest' ? 70 : 0), bounds.top - 3, stage)
     }
-    if (!target) return
-    const bounds = scene.screenBounds(target)
-    if (!bounds) return
-    const panel = this.panel
-    const gap = 10
-    const w = panel.offsetWidth
-    const right = bounds.right + gap, left = bounds.left - gap - w
-    const fitsBeside = right + w <= width - 5 || left >= 5
-    const above = bounds.top - top - labelHeight - gap
-    const below = bottom - bounds.bottom - gap
-    const available = fitsBeside ? bottom - top : Math.max(120, above, below)
-    panel.style.maxHeight = Math.max(44, Math.min(bottom - top, available)) + 'px'
-    const h = panel.offsetHeight
-    let x = bounds.x - w / 2
-    let y = bounds.top - labelHeight - gap - h
-    if (y < top) {
-      if (fitsBeside) {
-        x = right + w <= width - 5 ? right : left
-        y = (bounds.top + bounds.bottom - h) / 2
-      } else y = bounds.bottom + gap
-    }
-    panel.style.transform = `translate(${Math.round(clamp(x, 5, width - w - 5))}px,${Math.round(clamp(y, top, bottom - h))}px)`
   }
+}
+
+function move(node: HTMLElement, x: number, y: number) {
+  const value = 'translate3d(' + Math.round(x) + 'px, ' + Math.round(y) + 'px, 0px)'
+  if (node.style.transform !== value) node.style.transform = value
 }

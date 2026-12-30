@@ -1,0 +1,281 @@
+{
+  "390": {
+    "yard": {
+      "free": 91.12,
+      "collisions": [],
+      "covered": []
+    },
+    "idle": {
+      "changes": 0,
+      "counts": {},
+      "clears": 0,
+      "filters": 0,
+      "drawsPerSecond": 58.4,
+      "frames": 480,
+      "p50": 8.5,
+      "p95": 11.3,
+      "max": 12.5,
+      "slow": 0
+    },
+    "memory": {
+      "MiB": 53.22,
+      "sprites": 58,
+      "slopes": 1
+    },
+    "cabin": {
+      "free": 64.14,
+      "collisions": [],
+      "covered": []
+    },
+    "store": {
+      "free": 31.88,
+      "collisions": [],
+      "covered": []
+    },
+    "room": {
+      "free": 90.23,
+      "collisions": [],
+      "covered": []
+    },
+    "year": {
+      "MiB": 61.94,
+      "sprites": 81,
+      "slopes": 1
+    },
+    "stress": {
+      "tree": {
+        "free": 78.65,
+        "collisions": [],
+        "covered": []
+      },
+      "before": {
+        "listeners": 94,
+        "sprites": 944,
+        "tickers": 2,
+        "voices": 11
+      },
+      "chopped": true,
+      "completed": true,
+      "peakVoices": 17,
+      "retained": 0,
+      "phases": {
+        "stormChop": {
+          "frames": 721,
+          "slow": 2,
+          "p95": 11.9,
+          "max": 17.6
+        },
+        "room": {
+          "frames": 240,
+          "slow": 0,
+          "p95": 10.2,
+          "max": 11.5
+        },
+        "sleep": {
+          "frames": 480,
+          "slow": 0,
+          "p95": 10.9,
+          "max": 13.6
+        },
+        "rain": {
+          "frames": 360,
+          "slow": 0,
+          "p95": 11.1,
+          "max": 14.1
+        }
+      },
+      "after": {
+        "listeners": 81,
+        "sprites": 944,
+        "tickers": 2,
+        "voices": 0
+      }
+    }
+  },
+  "844": {
+    "yard": {
+      "free": 85.35,
+      "collisions": [],
+      "covered": []
+    },
+    "idle": {
+      "changes": 0,
+      "counts": {},
+      "clears": 0,
+      "filters": 0,
+      "drawsPerSecond": 58.5,
+      "frames": 480,
+      "p50": 8.4,
+      "p95": 10.4,
+      "max": 11.9,
+      "slow": 0
+    },
+    "memory": {
+      "MiB": 53.22,
+      "sprites": 58,
+      "slopes": 1
+    },
+    "cabin": {
+      "free": 66.29,
+      "collisions": [],
+      "covered": []
+    },
+    "store": {
+      "free": 53.68,
+      "collisions": [],
+      "covered": []
+    },
+    "room": {
+      "free": 84.45,
+      "collisions": [],
+      "covered": []
+    },
+    "year": {
+      "MiB": 62.15,
+      "sprites": 81,
+      "slopes": 1
+    },
+    "stress": {
+      "tree": {
+        "free": 78.91,
+        "collisions": [],
+        "covered": []
+      },
+      "before": {
+        "listeners": 95,
+        "sprites": 956,
+        "tickers": 2,
+        "voices": 12
+      },
+      "chopped": true,
+      "completed": true,
+      "peakVoices": 18,
+      "retained": 0,
+      "phases": {
+        "stormChop": {
+          "frames": 712,
+          "slow": 7,
+          "p95": 12.8,
+          "max": 37.9
+        },
+        "room": {
+          "frames": 240,
+          "slow": 0,
+          "p95": 10.7,
+          "max": 12.1
+        },
+        "sleep": {
+          "frames": 479,
+          "slow": 1,
+          "p95": 11,
+          "max": 19.4
+        },
+        "rain": {
+          "frames": 362,
+          "slow": 0,
+          "p95": 10.9,
+          "max": 12.7
+        }
+      },
+      "after": {
+        "listeners": 81,
+        "sprites": 956,
+        "tickers": 2,
+        "voices": 0
+      }
+    }
+  },
+  "1366": {
+    "yard": {
+      "free": 74.99,
+      "collisions": [],
+      "covered": []
+    },
+    "idle": {
+      "changes": 0,
+      "counts": {},
+      "clears": 0,
+      "filters": 0,
+      "drawsPerSecond": 104.8,
+      "frames": 419,
+      "p50": 8.9,
+      "p95": 16.1,
+      "max": 30.1,
+      "slow": 17
+    },
+    "memory": {
+      "MiB": 53.39,
+      "sprites": 58,
+      "slopes": 1
+    },
+    "cabin": {
+      "free": 67.39,
+      "collisions": [],
+      "covered": []
+    },
+    "store": {
+      "free": 59.21,
+      "collisions": [],
+      "covered": []
+    },
+    "room": {
+      "free": 76.54,
+      "collisions": [],
+      "covered": []
+    },
+    "year": {
+      "MiB": 62.11,
+      "sprites": 81,
+      "slopes": 1
+    },
+    "stress": {
+      "tree": {
+        "free": 71.2,
+        "collisions": [],
+        "covered": []
+      },
+      "before": {
+        "listeners": 93,
+        "sprites": 944,
+        "tickers": 2,
+        "voices": 10
+      },
+      "chopped": true,
+      "completed": true,
+      "peakVoices": 19,
+      "retained": 0,
+      "phases": {
+        "stormChop": {
+          "frames": 552,
+          "slow": 19,
+          "p95": 15.8,
+          "max": 48.3
+        },
+        "room": {
+          "frames": 240,
+          "slow": 0,
+          "p95": 11.7,
+          "max": 15.3
+        },
+        "sleep": {
+          "frames": 398,
+          "slow": 20,
+          "p95": 16.7,
+          "max": 28.5
+        },
+        "rain": {
+          "frames": 325,
+          "slow": 2,
+          "p95": 14.1,
+          "max": 20.9
+        }
+      },
+      "after": {
+        "listeners": 81,
+        "sprites": 944,
+        "tickers": 2,
+        "voices": 0
+      }
+    }
+  }
+}

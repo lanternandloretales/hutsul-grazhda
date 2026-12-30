@@ -130,7 +130,20 @@ export class Atmosphere {
   private fixtures = new Container()
   private illumination = new Container()
   private rays = new Container()
-  private lightMap = RenderTexture.create({ width: 2, height: 2, resolution: .5, dynamic: true })
+  private lightMap = RenderTexture.create({ width: 2, height: 2, resolution: .25, dynamic: true })
+  private sunColor = 0
+  private shade = 0
+  private onScreen(x: number, y: number, padding: number) {
+    const { position, scale } = this.fixtures
+    const px = position.x + x * scale.x, py = position.y + y * scale.y
+    const margin = padding * scale.x
+    return px >= -margin && px <= this.size.width + margin && py >= -margin && py <= this.size.height + margin
+  }
+  private lightTime = -Infinity
+  private lightX = NaN
+  private lightY = NaN
+  private lightScale = 0
+  private staticLight = false
   private lightPass = { container: this.illumination, target: this.lightMap, clear: true }
   private size = { width: 0, height: 0 }
   private shading = new Sprite({ texture: this.lightMap, blendMode: 'multiply' })
@@ -197,7 +210,7 @@ export class Atmosphere {
     const progress = (hour - from) / (to - from)
     const dusk = night + (nextNight - night) * progress
     const daylight = lamp + (nextLamp - lamp) * progress
-    const strength = daylight + (1 - daylight) * (.38 * storm.haze + .92 * storm.peak)
+    const strength = (daylight <= .071 ? 0 : daylight) + (1 - daylight) * (.38 * storm.haze + .92 * storm.peak)
     const slate = mixColor(0x2b3a4a, 0x1e2938, storm.gust)
     const peak = mixColor(slate, 0x0d1420, dusk)
     // Keep midtones readable, especially at night. Multiply for the incident
@@ -211,12 +224,13 @@ export class Atmosphere {
     this.veil.visible = weather === 'storm'
     this.veil.tint = mixColor(0x3b4954, peak, storm.peak)
     this.veil.alpha = .21 * storm.haze + (.34 - .09 * dusk) * storm.peak
-    this.downpour.update(storm, width, height)
     this.lightning.update(storm, width, height)
     this.vignette.alpha = .12 + (night + (nextNight - night) * progress) * .55
     if (this.size.width !== width || this.size.height !== height) {
+      this.lightTime = -Infinity
+      this.staticLight = false
       this.size = { width, height }
-      this.lightMap.resize(Math.ceil(width / 2) * 2, Math.ceil(height / 2) * 2)
+      this.lightMap.resize(Math.ceil(width / 4) * 4, Math.ceil(height / 4) * 4)
       for (const layer of [this.sky, this.weather, this.vignette, this.shading, this.veil]) layer.setSize(width, height)
     }
     this.back.position.set(-offset.x / scale, -offset.y / scale)
@@ -225,6 +239,7 @@ export class Atmosphere {
     this.rays.scale.set(scale)
     this.fixtures.position.copyFrom(offset)
     this.fixtures.scale.set(scale)
+    this.downpour.update(storm, width, height)
     const breath = Math.sin(time * 2.6) * .7 + Math.sin(time * 6.1) * .3
     const diameter = campfireDiameter * (1 + .018 * breath)
     // The chopping block is almost due south of the fire on the painted slope.
@@ -249,11 +264,24 @@ export class Atmosphere {
         if (wet.visible) wet.y = groundY + 13 * window.scale
       }
     }
-    renderer.render(this.lightPass)
+    const stable = strength === 0 && weather === 'clear' && !storm.haze && !storm.peak
+    const moved = this.lightX !== offset.x || this.lightY !== offset.y || this.lightScale !== scale
+    const changed = !stable || !this.staticLight || this.sunColor !== this.sky.tint || this.shade !== this.vignette.alpha
+    // Only the broad light wash can run at 30 Hz. Keep flashes and camera motion in sync.
+    if (changed && (moved || storm.peak || time < this.lightTime || time - this.lightTime >= 1/30)) {
+      renderer.render(this.lightPass)
+      this.lightTime = time
+      this.lightX = offset.x
+      this.lightY = offset.y
+      this.lightScale = scale
+      this.staticLight = stable
+      this.sunColor = this.sky.tint
+      this.shade = this.vignette.alpha
+    }
     const count = this.budget.count(this.smoke.length)
     for (let index = 0; index < this.smoke.length; index++) {
       const { sprite, seed } = this.smoke[index]
-      sprite.visible = this.chimney.strength > 0 && index < count
+      sprite.visible = this.chimney.strength > 0 && index < count && this.onScreen(this.chimney.point.x, this.chimney.point.y, 190)
       if (!sprite.visible) continue
       const { point, scale } = this.chimney
       const age = wrap(time * .27 + index / count)
@@ -296,7 +324,7 @@ export class Atmosphere {
     const lit = season === 'Літо' && !day && clear ? this.budget.count(this.flies.length) : 0
     for (let i = 0; i < this.flies.length; i++) {
       const { sprite, x, y, seed } = this.flies[i]
-      sprite.visible = i < lit
+      sprite.visible = i < lit && this.onScreen(x,y,44)
       if (!sprite.visible) continue
       const phase = time * (.8 + seed * .4) + seed * 12
       sprite.position.set(x + Math.cos(phase) * 17, y - 15 + Math.sin(phase * 1.7) * 9)
@@ -306,7 +334,7 @@ export class Atmosphere {
     const leaves = season === 'Осінь' ? this.budget.count(this.leaves.length) : 0
     for (let i = 0; i < this.leaves.length; i++) {
       const { sprite, tree, base, seed, x, y } = this.leaves[i]
-      sprite.visible = i < leaves && forest[tree] === 'tree'
+      sprite.visible = i < leaves && this.onScreen(base.x,base.y,220) && forest[tree] === 'tree'
       if (!sprite.visible) continue
       const age = wrap(y + time * (.105 + seed * .06))
       const swing = time * (1.35 + seed) + seed * 20

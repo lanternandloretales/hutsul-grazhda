@@ -330,7 +330,7 @@ img[data-art]:not([src]) { visibility: hidden; }
 .family-card { display: grid; grid-template-columns: 46px minmax(0, 1fr) auto; align-items: center; gap: 6px; padding: 5px 7px; border: 1px solid #a7805580; border-radius: 4px; }
 .family-card strong { overflow-wrap: anywhere; }
 .family-card small { display: block; color: #694e36; }
-.rotate-cover { display: none; }
+
 .renderer-error { position: absolute; top: 35%; left: 50%; transform: translateX(-50%); padding: 14px; width: min(90%, 420px); }
 
 @media (min-width: 1600px) and (min-height: 521px) {
@@ -453,11 +453,7 @@ img[data-art]:not([src]) { visibility: hidden; }
 @media (pointer: coarse) {
   #app button { min-height: 44px; min-width: 44px; }
 }
-@media (orientation: portrait) and (max-width: 900px) and (pointer: coarse) {
-  .rotate-cover { position: absolute; z-index: 6; inset: 0; background: #222d27bb; display: grid; place-items: center; padding: var(--top) var(--right) var(--bottom) var(--left); }
-  .rotate-card { padding: 16px 20px; text-align: center; width: min(285px, 90vw); }
-  .rotate-card b { font-size: 36px; line-height: 1; }
-}
+
 
 /* Map actions and labels use CSS pixels so touch targets stay usable at every zoom. */
 .work-panel.world-card {
@@ -599,3 +595,117 @@ img[data-art]:not([src]) { visibility: hidden; }
   .work-panel:not(.world-card) { max-height: calc(100% - var(--top) - var(--bottom) - 184px); }
 }
 @media (prefers-reduced-motion: reduce) { .world-label.worker { transition: none; } }
+
+.mobile-only { display: none; }
+.character-info > small { display:block; max-width:13ch; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
+@media (min-width:921px) {
+  .character-info > small { max-width:16ch; white-space:normal; line-height:1.1; }
+  .character-info { align-self:center; }
+}
+.sound-modes { display: grid; gap: 4px; grid-column: 1/-1; }
+.sound-modes button[aria-pressed=true] { background: #35543f; color: #fff4df; }
+.field-status .notice { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+@media (min-width:921px) and (min-height:521px) {
+  #app .work-panel { max-height: calc(100% - var(--top) - var(--bottom) - 250px); }
+}
+@media (max-width:920px), (max-height:520px) {
+  :root {
+    --top: max(4px, env(safe-area-inset-top));
+    --bottom: max(5px, env(safe-area-inset-bottom));
+    --left: max(4px, env(safe-area-inset-left));
+    --right: max(4px, env(safe-area-inset-right));
+  }
+  .mobile-only { display: block; }
+  .hud-top, .hud-bottom, .mini-reserves, .speeds.expanded {
+    background: #342519e6; border: 1px solid #d7b37a99; border-radius: 10px;
+    box-shadow: 0 2px 6px #19221750;
+  }
+  #app .hud-top { display:flex; height:38px; min-height:0; padding:0 4px; gap:clamp(1px,1vw,10px); font-size:13px; }
+  #app .hud-top button:not([data-speed]) { min-height:0; height:34px; min-width:0; padding:0 4px; }
+  .hud-top .hero-card { flex: none; width:auto; }
+  .hud-top .character { align-items:center; gap:4px; border:0; background:transparent; }
+  .hud-top .character .portrait-card { flex:0 0 25px; width:25px; }
+  .hud-top .character-info > :not(.needs), .need > span:first-child, .need .track span, .edit-hero,
+  .game-title,.chronicle,.clock,.speeds,.field-caption,.goal,.spouse-card,.field-tools .tip,
+  .instruction,[data-visitors],.orders:not(.busy),.stat-label,.menus small { display:none; }
+  .needs { display:flex; gap:3px; margin:0; }
+  .need { padding:6px 0; }
+  .need .track {
+    width:18px; height:18px; border-radius:50%; display:grid; place-items:center;
+    background:radial-gradient(circle,#30261d 47%,transparent 51%),conic-gradient(var(--bar) var(--value),#ffffff24 0);
+    font: bold 11px system-ui; color:#fff1d7;
+  }
+  .health .track::after { content:'+'; }
+  .rest .track::after { content:'☾'; }
+  .satiety .track::after { content:'♨'; }
+  .warmth .track::after { content:'☀'; }
+  .hud-controls { position:static; padding:0; background:none; order:5; }
+  .hud-controls button,.mini-speed,.mini-more,.mini-time { background:#fff1cd0c; border:0; border-radius:6px; }
+  .hud-top .settings-toggle,.mini-speed { width:34px; font-size:17px; }
+  .mini-speed { order:4; font-size:14px; color:#f8d392; }
+  .mini-time { order:3; line-height:1.1; font-variant-numeric:tabular-nums; }
+  #app .mini-time span { display:block; font-size:11px; color:#edcf9e; white-space:nowrap; }
+  .holdings { display:flex; order:2; margin:0 auto 0 0; gap:3px; overflow:visible; }
+  .holdings .holding:not(.money,.dishes,:has([data-fuel])),[data-coins].mobile-only { display:none; }
+  #app .holdings .holding { flex:none; font-size:13px; gap:3px; }
+  .holding-icon { width:20px; height:20px; }
+  #app .mini-more { font-size:13px; white-space:nowrap; color:#f5d39a; }
+  .mini-reserves,.speeds.expanded { z-index:6; position:absolute; top:calc(var(--top) + 42px); }
+  .mini-reserves { left:var(--left); max-width:min(355px,calc(100% - var(--left) - var(--right))); padding:9px 13px; line-height:1.75; }
+  .speeds.expanded { right:0; display:flex; padding:4px; }
+  #app .speeds.expanded button { min-width:44px; min-height:44px; }
+  .lower { display:flex; justify-content:center; }
+  .hud-bottom { flex:none; width:fit-content; max-width:100%; padding:0; min-height:0; height:42px; flex-wrap:nowrap; }
+  .menus { flex:1 1 auto; margin:0; gap:0; }
+  #app .menus button { min-width:0; min-height:0; width:clamp(39px,11vw,49px); height:40px; flex:auto; border:0; background:transparent; }
+  .menus button > span { font-size:22px; color:#ffe3b1; }
+  .walking .hud-bottom, #app:has(.panning) .hud-bottom { opacity:.38; }
+  .orders.busy { position:fixed; bottom:calc(var(--bottom) + 46px); left:var(--left); background:#352719ed; padding:2px 5px; border-radius:7px; max-width:75vw; }
+  .current-job > span { display:none; }
+  .current-job > strong { font-size:12px; }
+  .field-status { position:static; padding:0; min-height:0; }
+  .field-status .notice { position:fixed; inset:calc(var(--top) + 43px) var(--right) auto auto; max-width:calc(100% - var(--left) - var(--right)); font-size:12px; }
+  .field-tools { top:auto; bottom:var(--bottom); right:var(--right); }
+  .yard-tools { top:calc(var(--top) + 42px); left:var(--left); }
+  #app:has(.work-panel:not([hidden])) :is(.hud-bottom,.field-tools,.yard-tools,.world-label),
+  #app:has(.mini-reserves:not([hidden]),.speeds.expanded) :is(.world-label,.yard-tools,.notice) { display:none; }
+  #app .work-panel {
+    inset:calc(var(--top) + 42px) var(--right) auto auto;
+    max-height:calc(100% - var(--top) - var(--bottom) - 42px);
+    width:min(356px,calc(100% - var(--right) - var(--left))); padding:0 11px 10px; transform:none;
+    scroll-padding-top:52px; font-size:14px; overflow-wrap:anywhere;
+  }
+  #app .work-panel.world-card { width:min(258px,36vw); }
+  .panel-heading { position:sticky; top:0; background:#eadabc; padding:4px 0; z-index:2; }
+  #app .work-panel button:not(.tip) { min-height:44px; }
+  #app .work-panel .close { width:44px; flex:none; font-size:24px; }
+  .work-panel fieldset,.work-panel input { min-width:0; max-width:100%; }
+  .work-panel small { font-size:12px; }
+  #app:has(.work-panel:not([hidden])) .notice { max-width:calc(100% - var(--left) - var(--right) - 362px); }
+  #app dialog { max-height:calc(100dvh - var(--top) - var(--bottom)); max-width:calc(100vw - var(--left) - var(--right)); overflow:auto; }
+}
+@media (max-width:920px) and (orientation:portrait) {
+  #app .work-panel { inset:auto var(--right) var(--bottom) var(--left); margin:auto; width:auto; max-height:65dvh; }
+  #app .work-panel.world-card { width:auto; max-height:32dvh; }
+  #app:has(.work-panel:not([hidden])) .notice { max-width:calc(100% - var(--left) - var(--right)); }
+}
+@media (max-width:560px) {
+  .field-tools { top:auto; bottom:calc(var(--bottom) + 46px); }
+  .hud-controls [data-mute],.holding [data-money] { display:none; }
+  [data-coins].mobile-only { display:block; }
+  #app .hud-top { gap:1px; padding:0 2px; }
+  #app .hud-top button:not([data-speed]) { padding:0 2px; }
+  .hud-top .character .portrait-card { flex-basis:20px; width:20px; }
+  .needs { gap:2px; }
+  .need .track { width:15px; height:15px; font-size:9px; }
+  .holding-icon { width:15px; height:16px; }
+  .holdings,#app .holdings .holding { gap:1px; font-size:12px; }
+  .holding.dishes span { font-size:16px; }
+  #app .mini-more { font-size:12px; }
+  .hud-top .settings-toggle,.mini-speed { width:29px; }
+}
+@media (max-width:374px) {
+  .hud-top .character .portrait-card { display:none; }
+  #app .mini-more { font-size:0; }
+  .mini-more::after { content:'+'; font-size:18px; }
+}

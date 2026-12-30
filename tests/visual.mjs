@@ -30,8 +30,8 @@ try {
     const { Scene } = await import('/src/render/scene.ts')
     const render = Scene.prototype.render
     Scene.prototype.render = function (...args) {
-      render.apply(this, args)
-      if (!window.sceneReady && this.nodes.get('tree-0').hasImage && this.nodes.get('hero').hasImage) {
+      const result = render.apply(this, args)
+      if (!window.sceneReady && !this.library.loading && !this.library.queue.length && this.nodes.get('tree-0').hasImage && this.nodes.get('hero').hasImage) {
         window.pairs = pairedSprites.filter(key => !this.library.textures.has(key))
         window.sceneReady = true
       }
@@ -39,6 +39,7 @@ try {
       const sleeping = args[0].hero.queue[0]?.sleepStart
       if (sleeping && !window.sleepStart) window.sleepStart = performance.now()
       if (!sleeping && window.sleepStart && !window.slept) window.slept = performance.now() - window.sleepStart
+      return result
     }
     const { InteriorView } = await import('/src/render/interior.ts')
     const original = InteriorView.prototype.render

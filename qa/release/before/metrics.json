@@ -1,0 +1,221 @@
+{
+  "390": {
+    "blocked": {
+      "free": 0,
+      "collisions": [
+        [
+          "rotate-cover",
+          "hud-top wood"
+        ],
+        [
+          "rotate-cover",
+          "field-caption"
+        ],
+        [
+          "rotate-cover",
+          "goal wood"
+        ],
+        [
+          "rotate-cover",
+          "wood"
+        ],
+        [
+          "rotate-cover",
+          "tip wood"
+        ],
+        [
+          "rotate-cover",
+          "hud-bottom wood"
+        ]
+      ],
+      "covered": []
+    },
+    "yard": {
+      "free": 68.5,
+      "collisions": [],
+      "covered": []
+    },
+    "idle": {
+      "changes": 313.8,
+      "counts": {
+        "hidden": 825,
+        "data-tip": 120,
+        "aria-label": 48,
+        "aria-expanded": 240,
+        "aria-pressed": 24
+      },
+      "clears": 1.47,
+      "filters": 0,
+      "frames": 479,
+      "p50": 8.4,
+      "p95": 12.2,
+      "max": 17.6,
+      "slow": 1
+    },
+    "memory": {
+      "MiB": 85.54,
+      "sprites": 58,
+      "slopes": 1
+    },
+    "cabin": {
+      "free": 46.18,
+      "collisions": [
+        [
+          "work-panel parchment world-card",
+          "goal wood"
+        ]
+      ],
+      "covered": [
+        "hero"
+      ]
+    },
+    "store": {
+      "free": 11.03,
+      "collisions": [
+        [
+          "work-panel parchment",
+          "field-caption"
+        ],
+        [
+          "work-panel parchment",
+          "goal wood"
+        ],
+        [
+          "work-panel parchment",
+          "wood"
+        ],
+        [
+          "work-panel parchment",
+          "tip wood"
+        ]
+      ],
+      "covered": []
+    },
+    "room": {
+      "free": 72.61,
+      "collisions": [],
+      "covered": []
+    },
+    "year": {
+      "MiB": 165.84,
+      "sprites": 81,
+      "slopes": 4
+    }
+  },
+  "844": {
+    "yard": {
+      "free": 63.55,
+      "collisions": [],
+      "covered": []
+    },
+    "idle": {
+      "changes": 309.04,
+      "counts": {
+        "hidden": 823,
+        "data-tip": 115,
+        "aria-label": 46,
+        "aria-expanded": 230,
+        "aria-pressed": 23
+      },
+      "clears": 1.47,
+      "filters": 0,
+      "frames": 480,
+      "p50": 8.3,
+      "p95": 11.9,
+      "max": 14.2,
+      "slow": 0
+    },
+    "memory": {
+      "MiB": 85.54,
+      "sprites": 58,
+      "slopes": 1
+    },
+    "cabin": {
+      "free": 42.8,
+      "collisions": [
+        [
+          "work-panel parchment world-card",
+          "wood"
+        ],
+        [
+          "work-panel parchment world-card",
+          "tip wood"
+        ]
+      ],
+      "covered": [
+        "hero"
+      ]
+    },
+    "store": {
+      "free": 43.19,
+      "collisions": [],
+      "covered": []
+    },
+    "room": {
+      "free": 67.23,
+      "collisions": [],
+      "covered": []
+    },
+    "year": {
+      "MiB": 165.84,
+      "sprites": 81,
+      "slopes": 4
+    }
+  },
+  "1366": {
+    "yard": {
+      "free": 75.37,
+      "collisions": [],
+      "covered": []
+    },
+    "idle": {
+      "changes": 258.1,
+      "counts": {
+        "hidden": 619,
+        "data-tip": 115,
+        "aria-label": 46,
+        "aria-expanded": 230,
+        "aria-pressed": 23
+      },
+      "clears": 3,
+      "filters": 0,
+      "frames": 167,
+      "p50": 20.9,
+      "p95": 39.5,
+      "max": 56.8,
+      "slow": 126
+    },
+    "memory": {
+      "MiB": 86.22,
+      "sprites": 58,
+      "slopes": 1
+    },
+    "cabin": {
+      "free": 67.77,
+      "collisions": [],
+      "covered": [
+        "hero"
+      ]
+    },
+    "store": {
+      "free": 59.09,
+      "collisions": [
+        [
+          "hud-bottom wood",
+          "work-panel parchment"
+        ]
+      ],
+      "covered": []
+    },
+    "room": {
+      "free": 76.92,
+      "collisions": [],
+      "covered": []
+    },
+    "year": {
+      "MiB": 166.53,
+      "sprites": 81,
+      "slopes": 4
+    }
+  }
+}

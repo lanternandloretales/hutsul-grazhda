@@ -64,6 +64,16 @@ try {
       }
       return { peak, rms: Math.sqrt(energy / (2 * rate)) }
     }
+    async function strings(volume) {
+      const ctx = new OfflineAudioContext(2, rate * 4, rate)
+      const s = new Synth(ctx)
+      s.mix({...newGame().settings, musicVolume:volume}, false)
+      s.pluck(146.83, 2.8, .13, .2, -.2)
+      const samples = (await ctx.startRendering()).getChannelData(0)
+      let peak = 0
+      for(const sample of samples) peak = Math.max(peak,Math.abs(sample))
+      return peak
+    }
     async function thunder(close, indoors) {
       const ctx = new OfflineAudioContext(2, rate * 6, rate)
       const s = new Synth(ctx)
@@ -76,11 +86,14 @@ try {
       return samples.findIndex(value => Math.abs(value) > .00001) / rate
     }
     return {
+      pluck: await strings(.38), nature: await strings(0),
       yard: await measure(false), cabin: await measure(true), stress: await measure(false, true),
       near: await thunder(true, false), far: await thunder(false, false), muffled: await thunder(true, true),
     }
   })
   console.log(levels)
+  assert.ok(levels.pluck > .005 && levels.pluck < .12)
+  assert.ok(levels.nature < .0001)
   assert.ok(levels.cabin.rms > .00001 && levels.cabin.rms < levels.yard.rms * .4)
   assert.ok(levels.stress.peak > .1 && levels.stress.peak < 1)
   // Allow for compressor lookahead and the first non-zero samples of the attack.

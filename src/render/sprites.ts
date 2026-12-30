@@ -1,5 +1,6 @@
-import { Assets, CanvasSource, Texture } from 'pixi.js'
+import { CanvasSource, Texture } from 'pixi.js'
 import { spritePaths, type SpriteKey } from './assetPaths'
+import { spriteLimit } from './limits'
 import { scanAlpha, type AlphaBounds } from './geometry'
 
 // Both the texture and its contact geometry live in the same SpriteKey cache.
@@ -12,7 +13,7 @@ function spriteTexture(canvas: HTMLCanvasElement, bounds: AlphaBounds): SpriteTe
 export const pairedSprites = (Object.keys(spritePaths) as SpriteKey[]).filter(key =>
   /^(stove_lvl|chest_lvl|fence_gate|gate_fence|loom_|drovitnia|haystack|garden_|apple_tree)/.test(key))
 
-const maxParallelLoads = 4
+const maxParallelLoads = 2
 
 export class SpriteLibrary {
   private readonly textures = new Map<SpriteKey, SpriteTexture>()
@@ -40,8 +41,8 @@ export class SpriteLibrary {
     return texture
   }
 
-  preload(keys: readonly SpriteKey[]) {
-    return Promise.all(keys.map(key => this.request(key, true)))
+  preload(keys: readonly SpriteKey[], priority = true) {
+    return Promise.all(keys.map(key => this.request(key, priority)))
   }
 
   show(element: HTMLImageElement, key: SpriteKey) {
@@ -91,7 +92,7 @@ export class SpriteLibrary {
       this.loading++
       void this.load(key).then(resolve).finally(() => {
         this.loading--
-        this.pump()
+        if (this.queue.length) requestAnimationFrame(() => this.pump())
       })
     }
   }
@@ -102,51 +103,46 @@ export class SpriteLibrary {
     const cache = await this.cache()
     const spriteUrl = new URL(path, document.baseURI)
     const cached = await cache?.match(spriteUrl.href).catch(() => undefined)
-    if (cached) {
-      try {
-        const image = await createImageBitmap(await cached.blob())
-        const canvas = document.createElement('canvas')
-        canvas.width = image.width
-        canvas.height = image.height
-        canvas.getContext('2d')!.drawImage(image, 0, 0)
-        image.close()
-        const pixels = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height)
-        const texture = spriteTexture(canvas, scanAlpha(pixels))
-        this.textures.set(key, texture)
-        return texture
-      } catch {
-        void cache?.delete(spriteUrl.href).catch(() => {})
-      }
-    }
     try {
-      const original = await Assets.load<Texture>(path)
-      const sprite = prepareSprite(original, key.startsWith('interior_shell') ? 1440 : 512)
+      const response = cached ?? await fetch(spriteUrl)
+      if (!response.ok) throw Error(String(response.status))
+      const blob = await response.blob()
+      const limit = spriteLimit(spritePaths[key])
+      const options: ImageBitmapOptions = {}
+      if (path.endsWith('.png')) {
+        // Read the PNG IHDR before decoding so the raw bitmap never enters Pixi's cache.
+        const header = new DataView(await blob.slice(0, 24).arrayBuffer())
+        const width = header.getUint32(16), height = header.getUint32(20)
+        if (Math.max(width, height) > limit) {
+          if (width > height) options.resizeWidth = limit
+          else options.resizeHeight = limit
+          options.resizeQuality = 'high'
+        }
+      }
+      const image = await createImageBitmap(blob, options)
+      let sprite: SpriteTexture
+      try { sprite = prepareSprite(image, limit) }
+      finally { image.close() }
       this.textures.set(key, sprite)
-      await Assets.unload(path)
-      if (cache) {
-        const canvas = sprite.source.resource as HTMLCanvasElement
-        canvas.toBlob(blob => {
-          if (blob?.type === 'image/webp') {
-            void cache.put(spriteUrl.href, new Response(blob, { headers: { 'Content-Type': blob.type } })).catch(() => {})
-          }
-        }, 'image/webp', .95)
+      if (!cached && cache && path.endsWith('.webp')) {
+        void cache.put(spriteUrl.href, new Response(blob, { headers: { 'Content-Type': 'image/webp' } })).catch(() => {})
       }
       return sprite
     } catch (error) {
+      if (cached) await cache?.delete(spriteUrl.href).catch(() => {})
       if (navigator.onLine) console.error(`Не вдалося завантажити спрайт: ${path}`, error)
     }
   }
 
   private cache() {
     if (!import.meta.env.PROD || !('caches' in window)) return
-    this.offline ??= caches.open(`grazhda-sprites-v1:${new URL('./', document.baseURI).pathname}`).catch(() => undefined)
+    this.offline ??= caches.open(`grazhda-sprites-v2:${new URL('./', document.baseURI).pathname}`).catch(() => undefined)
     return this.offline
   }
 }
 
-export function prepareSprite(texture: Texture, maxSize = 512): SpriteTexture {
-  const source = texture.source.resource as CanvasImageSource
-  const frame = texture.frame
+function prepareSprite(source: ImageBitmap, maxSize: number): SpriteTexture {
+  const frame = source
   const ratio = Math.min(1, maxSize / Math.max(frame.width, frame.height))
   const width = Math.max(1, Math.round(frame.width * ratio))
   const height = Math.max(1, Math.round(frame.height * ratio))
@@ -155,7 +151,7 @@ export function prepareSprite(texture: Texture, maxSize = 512): SpriteTexture {
   canvas.height = height
   const context = canvas.getContext('2d', { willReadFrequently: true })!
   context.imageSmoothingQuality = 'high'
-  context.drawImage(source, frame.x, frame.y, frame.width, frame.height, 0, 0, width, height)
+  context.drawImage(source, 0, 0, frame.width, frame.height, 0, 0, width, height)
   const pixels = context.getImageData(0, 0, width, height)
   const { data } = pixels
   if (removeWhiteBorder(data, width, height)) context.putImageData(pixels, 0, 0)
@@ -173,7 +169,7 @@ export function prepareSprite(texture: Texture, maxSize = 512): SpriteTexture {
 }
 
 function removeWhiteBorder(data: Uint8ClampedArray, width: number, height: number) {
-  const queue = new Int32Array(width * height)
+  let queue: Int32Array | undefined
   let length = 0
   function visit(pixel: number) {
     const i = pixel * 4
@@ -182,6 +178,7 @@ function removeWhiteBorder(data: Uint8ClampedArray, width: number, height: numbe
     const max = Math.max(data[i], data[i + 1], data[i + 2])
     if (min < 235 || max - min > 15) return
     data[i + 3] = 0
+    queue ??= new Int32Array(width * height)
     queue[length++] = pixel
   }
   for (let x = 0; x < width; x++) {
@@ -193,7 +190,7 @@ function removeWhiteBorder(data: Uint8ClampedArray, width: number, height: numbe
     visit(y * width + width - 1)
   }
   for (let head = 0; head < length; head++) {
-    const pixel = queue[head]
+    const pixel = queue![head]
     const x = pixel % width
     if (x > 0) visit(pixel - 1)
     if (x < width - 1) visit(pixel + 1)

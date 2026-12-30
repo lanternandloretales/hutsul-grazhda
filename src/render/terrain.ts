@@ -1,5 +1,5 @@
 import { Assets, Container, Graphics, RenderTexture, Sprite, Text, type Texture, type WebGLRenderer } from 'pixi.js'
-import type { Season } from '../core/calendar'
+import { seasonAt, type Season } from '../core/calendar'
 import type { GameState } from '../core/state'
 import { boulders, bridgeRow, buildingSites, forest as forestPoint, home, mapSize, meadow as meadowPoint, mushrooms, orchard, project, riverX, trees, plots, bushes, tent, fire, distance, yardPropSlots, type Point } from '../world/map'
 import { pine, poly, rock, shadow } from './art'
@@ -45,9 +45,9 @@ interface SlopeLayer {
 export class SeasonalSlope {
   private base: SlopeLayer
   private incoming: SlopeLayer
-  private requested: Season
   private ready = new Map<Season, Texture>()
   private warming = new Set<Season>()
+  private retryAt = new Map<Season, number>()
   private fade = 1
   private filter = new SlopeFilter()
   private bakeSprite = new Sprite({ eventMode: 'none', filters: [this.filter] })
@@ -56,7 +56,6 @@ export class SeasonalSlope {
   constructor(private ground: Container, private size: { width: number; height: number }, public season: Season, texture: Texture,
     private renderer: WebGLRenderer, private textureLimit: number, private prepareTrees: (season: Season) => Promise<unknown>,
     private prepareDetail: (season: Season, state: GameState, footprints: string) => void) {
-    this.requested = season
     this.ready.set(season, texture)
     this.base = { original: texture, season, sprite: new Sprite({ texture, eventMode: 'none' }) }
     this.incoming = { original: texture, season, sprite: new Sprite({ texture, eventMode: 'none', visible: false }) }
@@ -68,23 +67,24 @@ export class SeasonalSlope {
     this.fade = 1
     this.incoming.sprite.visible = false
     this.base.sprite.alpha = 1
-    this.requested = this.base.season
     this.season = season
     this.base.sprite.visible = false
   }
 
   update(requested: Season, dt: number, state: GameState, footprints: string) {
-    if (requested !== this.requested) {
-      this.requested = requested
-      if (!this.warming.has(requested) && !this.ready.has(requested)) {
-        this.warming.add(requested)
-        void Promise.all([loadSlope(requested), this.prepareTrees(requested)]).then(([texture]) => {
-          if (!texture) return
-          checkSlopeSize(texture, this.textureLimit)
-          this.ready.set(requested, texture)
-        }).catch(error => console.error('Не вдалося змінити сезон схилу.', error))
-          .finally(() => this.warming.delete(requested))
-      }
+    const next = requested === seasonAt(state.hours) ? seasonAt(state.hours + 4) : requested
+    for (const season of [requested, next]) {
+      if (this.warming.has(season) || this.ready.has(season) || (this.retryAt.get(season) ?? 0) > performance.now()) continue
+      this.warming.add(season)
+      void Promise.all([loadSlope(season), this.prepareTrees(season)]).then(([texture]) => {
+        if (!texture) throw Error('Карта недоступна')
+        checkSlopeSize(texture, this.textureLimit)
+        this.ready.set(season, texture)
+        this.retryAt.delete(season)
+      }).catch(error => {
+        this.retryAt.set(season, performance.now() + 30000)
+        console.error('Не вдалося змінити сезон схилу.', error)
+      }).finally(() => this.warming.delete(season))
     }
     if (this.fade < 1) {
       this.fade = Math.min(1, this.fade + dt)
@@ -106,7 +106,7 @@ export class SeasonalSlope {
       this.season = requested
       this.base.sprite.visible = true
     }
-    if (this.fade === 1 && texture && this.season !== requested) {
+    if (this.fade === 1 && texture && this.base.season !== requested) {
       this.incoming.original = texture
       this.incoming.season = requested
       this.incoming.sprite.alpha = this.fade = 0
@@ -115,6 +115,21 @@ export class SeasonalSlope {
     }
     this.updateLayer(this.base, state, footprints)
     if (this.incoming.sprite.visible) this.updateLayer(this.incoming, state, footprints)
+    else {
+      const spare = this.incoming
+      if (spare.baked) {
+        spare.sprite.texture = this.base.original
+        spare.original = this.base.original
+        spare.baked.destroy(true)
+        spare.baked = spare.bakedSource = undefined
+      }
+      for (const season of this.ready.keys()) {
+        if (season === this.base.season || season === requested || season === next) continue
+        this.ready.delete(season)
+        this.warming.add(season)
+        void Assets.unload('./assets/' + terrainPaths[season]).finally(() => this.warming.delete(season))
+      }
+    }
   }
 
   private updateLayer(layer: SlopeLayer, state: GameState, footprints: string) {
@@ -132,6 +147,8 @@ export class SeasonalSlope {
     this.prepareDetail(layer.season, state, footprints)
     this.renderer.render({ container: this.bakeRoot, target: layer.baked, clearColor: [0, 0, 0, 0] })
     layer.baked.source.updateMipmaps()
+    // Re-upload from the decoded source only when a setting or footprint changes.
+    original.source.unload()
     layer.bakedSource = original
     layer.contrast = contrast
     layer.sharpness = sharpness

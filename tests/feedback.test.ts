@@ -108,11 +108,11 @@ it('draws selection and taps above wet reflections and lightning in map coordina
 it('caps high-DPR mobile particles even after frame rate recovery and rotation', () => {
   const { scene, frame } = fixture()
   const mobile = renderQuality(390, 844, 3, true)
-  expect(mobile).toEqual({ resolution: 1.5, particles: .6, maxFPS: 60 })
+  expect(mobile).toEqual({ resolution: 1.25, particles: .6, maxFPS: 60 })
   expect(renderQuality(844, 390, 3, false)).toEqual(mobile)
   expect(renderQuality(1024, 768, 2, true)).toEqual(mobile)
   expect(renderQuality(390, 844, 1, true).resolution).toBe(1)
-  expect(renderQuality(1440, 900, 3, false)).toEqual({ resolution: 2, particles: 1, maxFPS: 0 })
+  expect(renderQuality(1440, 900, 3, false)).toEqual({ resolution: 1, particles: 1, maxFPS: 0 })
   const { budget, downpour } = scene.atmosphere
   budget.limit = mobile.particles
   scene.app.screen = { width: 844, height: 390 }

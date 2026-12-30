@@ -1,7 +1,7 @@
 export function renderQuality(width: number, height: number, dpr: number, coarse: boolean) {
-  const mobile = coarse || Math.min(width, height) <= 550
+  const mobile = coarse || width <= 920 || height <= 520
   return {
-    resolution: Math.min(dpr || 1, mobile ? 1.5 : 2),
+    resolution: Math.min(dpr || 1, mobile ? 1.25 : Math.min(1.5, Math.max(1, Math.sqrt(1_048_576 / (width * height))))),
     particles: mobile && dpr >= 1.5 ? .6 : 1,
     maxFPS: mobile ? 60 : 0,
   }

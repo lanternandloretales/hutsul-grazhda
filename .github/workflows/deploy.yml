@@ -23,20 +23,10 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
-        env:
-          VITE_PAGES_WEBP: 'true'
-      - name: Pack sprites for mobile and check the Pages size budget
-        shell: bash
+      - name: Verify optimized Pages bundle
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y webp
-          # Keep the four full-resolution slopes and both PWA icons unchanged.
-          for src in dist/assets/{animals,buildings,characters,interior,items,nature,ui}/*.png; do
-            resize=(0 768)
-            if [[ "$src" == */interior_shell_* ]]; then resize=(1440 0); fi
-            cwebp -quiet -mt -lossless -m 2 -resize "${resize[@]}" "$src" -o "${src%.png}.webp"
-            rm -- "$src"
-          done
+          test -s dist/assets/characters/hero_daily_full.webp
+          test "$(find dist/assets -name '*.png' | wc -l)" -eq 4
           du -sh dist
           test "$(du -sb dist | cut -f1)" -lt 1000000000
       - uses: actions/upload-pages-artifact@v3

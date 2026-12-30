@@ -5,7 +5,7 @@ import type { Point, PlotStage } from '../world/map'
 import { Ambience } from './ambience'
 import { seasonAt, type Season } from './calendar'
 import { sound, workEffect, type Effect } from './effects'
-import { moodAt, Score, trembita } from './music'
+import { moodAt, Score } from './music'
 import type { GameState } from './state'
 import { random, Synth } from './synth'
 import type { Storm } from './storm'
@@ -65,6 +65,7 @@ export class GameAudio {
         const pulse = ctx.createBufferSource()
         pulse.buffer = ctx.createBuffer(1, 1, ctx.sampleRate)
         pulse.connect(ctx.destination)
+        pulse.onended = () => pulse.disconnect()
         pulse.start()
         try {
           const synth = new Synth(ctx)
@@ -108,7 +109,7 @@ export class GameAudio {
     if (this.announced.has(entry) || !['polonyna', 'christmas', 'easter', 'wedding', 'memorial'].includes(id)) return
     if (this.settings?.musicVolume && !this.settings.muted) {
       this.announced.add(entry)
-      trembita(s, id === 'memorial')
+      this.score.call(s, id === 'memorial')
     }
   }
 
@@ -123,8 +124,7 @@ export class GameAudio {
     // a completed house must not count as a new milestone.
     const actual = seasonAt(state.hours)
     const stage = state.plots.cabin.stage
-    const spring = this.season === 'Зима' && actual === 'Весна'
-    const built = this.stage && this.stage !== stage && (stage === 'roof' || stage === 'fortress')
+    const transition = this.season && this.season !== actual
     // Loaded invitations stay silent until opened. New feasts and family events
     // sound on arrival, even when the player leaves the calendar closed.
     for (const entry of state.community.pending) {
@@ -137,7 +137,7 @@ export class GameAudio {
     if (state.settings.muted) return
     this.ambience?.update(state, indoors, weather, hour, season, camera, frame.storm)
     if (state.settings.musicVolume) {
-      if (spring || built) trembita(s)
+      if (transition) this.score.call(s)
       const festive = now < this.danceUntil || openMarket(state, 'fair') || state.family.celebrationUntil > state.hours
       this.score.update(s, now < this.solemnUntil ? 'winter' : moodAt(season, hour, indoors, festive))
     }

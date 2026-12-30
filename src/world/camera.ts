@@ -10,6 +10,8 @@ const tapDuration = 350
 export class Camera {
   center: Point
   scale = 1
+  private framing = false
+  private viewport = {width:0,height:0}
   private halfWidth = 0
   private halfHeight = 0
   private destination?: Point
@@ -25,6 +27,7 @@ export class Camera {
       ? { x: this.center.x * mapSize / this.image.width, y: this.center.y * mapSize / this.image.height }
       : unproject(this.center)
   }
+  onPan?: () => void
   onTap?: (point: Point) => void
 
   constructor(private canvas: HTMLCanvasElement, private toWorld = project, private image?: { width: number; height: number }) {
@@ -59,6 +62,7 @@ export class Camera {
       const { clientX: x, clientY: y } = event
       let dx = x - previous.x, dy = y - previous.y
       if (this.candidate && Math.hypot(dx, dy) < dragThreshold) return
+      if (this.candidate || this.contacts.size > 1) this.onPan?.()
       this.candidate = undefined
       if (this.contacts.size === 2) {
         for (const other of this.contacts.values()) {
@@ -115,11 +119,14 @@ export class Camera {
 
   resize(width: number, height: number) {
     if (!this.image || width <= 0 || height <= 0) return
+    this.viewport.width = width
+    this.viewport.height = height
     const coverScale = Math.max(width / this.image.width, height / this.image.height)
     this.scale = (width / height > 1.9 ? coverScale : coverScale * 1.12) * this.zoom
     this.halfWidth = width / this.scale / 2
     this.halfHeight = height / this.scale / 2
-    this.center = this.clamp(this.center)
+    if (!this.framing) this.center = this.clamp(this.center)
+    this.framing = false
   }
 
   update(seconds: number) {
@@ -129,7 +136,7 @@ export class Camera {
       const center = this.center
       this.zoom += (this.targetZoom - this.zoom) * (1 - Math.exp(-seconds * 19))
       if (Math.abs(this.targetZoom - this.zoom) < .0001) this.zoom = this.targetZoom
-      this.resize(this.canvas.clientWidth, this.canvas.clientHeight)
+      this.resize(this.viewport.width, this.viewport.height)
       const delta = 1 / old - 1 / this.scale
       this.center = this.clamp({ x: center.x + this.anchor.x * delta, y: center.y + this.anchor.y * delta })
     }
@@ -152,6 +159,27 @@ export class Camera {
       this.center.y += (goal.y - this.center.y) * amount
       if (Math.hypot(goal.x - this.center.x, goal.y - this.center.y) < .5) this.destination = undefined
     }
+  }
+
+  // Fit both actors to the portion left by the sheet. Pan within the map
+  // whenever possible, allowing the covered edge to extend beyond it.
+  frame(width: number, height: number, dt: number, left: number, right: number, top: number, bottom: number) {
+    this.framing = true
+    const landscape = width > height
+    const w = width - (landscape ? Math.min(258, width * .36) + 8 : 0)
+    const h = landscape ? height : height * .68 - 8
+    const fit = Math.min(this.scale, (w - 24) / (right - left), (h - 76) / (bottom - top))
+    const scale = this.scale = Math.max(.05, fit)
+    const axis = (a:number,b:number,start:number,end:number,span:number,limit:number) => {
+      const ideal = (a + b) / 2 + (span - start - end) / (2 * scale)
+      const bounded = Math.max(span / 2 / scale, Math.min(limit - span/2 / scale, ideal))
+      return Math.max(b - (end - span/2) / scale, Math.min(a + (span/2 - start) / scale, bounded))
+    }
+    const x = axis(left,right,10,w-10,width,this.image?.width ?? Infinity)
+    const y = axis(top,bottom,54,h-10,height,this.image?.height ?? Infinity)
+    const amount = 1 - Math.exp(-dt * 14)
+    this.center.x += (x - this.center.x) * amount
+    this.center.y += (y - this.center.y) * amount
   }
 
   glideTo({ x, y }: Point) { this.targetZoom = this.zoom; this.destination = { x, y } }

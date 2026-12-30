@@ -1,8 +1,11 @@
 import { defineConfig } from 'vite'
 import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 
+const packed = existsSync('node_modules/.grazhda/assets/characters/hero_daily_full.webp')
 export default defineConfig({
+  publicDir: packed ? 'node_modules/.grazhda' : 'public',
+  define: { 'import.meta.env.VITE_PAGES_WEBP': JSON.stringify(String(packed)) },
   base: './',
   build: {
     rollupOptions: {

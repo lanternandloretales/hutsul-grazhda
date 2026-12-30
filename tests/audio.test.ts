@@ -24,7 +24,7 @@ describe('Hutsul score', () => {
     expect(pitch(5, pentatonic)).toBeCloseTo(pitch(7))
   })
 
-  it('varies the melody, ornaments the flute and keeps four bars in the selected mode', () => {
+  it('varies sparse string phrases in the selected mode', () => {
     for (const mood of ['morning', 'valley', 'winter', 'hearth', 'dance'] as const) {
       const notes = phrase(mood, 1, 2)
       expect(notes).not.toEqual(phrase(mood, 0, 0))
@@ -33,9 +33,8 @@ describe('Hutsul score', () => {
       expect([...degrees].every(d => (scale as readonly number[]).includes(d))).toBe(true)
       expect(notes.every(n => n.beat >= 0 && n.beat < (mood === 'dance' ? 8 : 16) && n.length > 0)).toBe(true)
     }
-    const dance = phrase('dance', 0, 0)
-    expect(dance.some(n => n.voice === 'flute' && n.length < .12)).toBe(true)
-    expect(dance.filter(n => n.voice === 'strings' && n.strength > .8).map(n => n.beat)).toEqual([0, 2, 4, 6])
+    expect(phrase('dance',0,0)).toHaveLength(3)
+    expect(phrase('winter',0,0)).toHaveLength(2)
     expect(moodAt('Зима', 8, false, true)).toBe('dance')
     expect(moodAt('Весна', 8, false, false)).toBe('morning')
     expect(moodAt('Літо', 19, true, false)).toBe('hearth')
@@ -43,8 +42,8 @@ describe('Hutsul score', () => {
   })
 
   it('leaves a full pause on the audio clock and resumes without replaying missed bars', () => {
-    expect(timing(() => 0)).toEqual({ duration: 55, pause: 35 })
-    expect(timing(() => 1)).toEqual({ duration: 85, pause: 55 })
+    expect(timing(() => 0)).toEqual({ duration: 30, pause: 65 })
+    expect(timing(() => 1)).toEqual({ duration: 45, pause: 100 })
     const score = new Score()
     const ctx = new TestContext()
     const synth = new Synth(ctx as unknown as AudioContext)
@@ -56,7 +55,7 @@ describe('Hutsul score', () => {
       voice.mockClear()
       for (ctx.currentTime = 71; ctx.currentTime < 115; ctx.currentTime++) score.update(synth, 'valley')
       expect(voice).not.toHaveBeenCalled()
-      ctx.currentTime = 116
+      ctx.currentTime = 121
       score.update(synth, 'hearth')
       expect(voice.mock.calls.length).toBeGreaterThan(0)
       expect(voice.mock.calls.length).toBeLessThan(30)
@@ -203,7 +202,7 @@ describe('Web Audio and game state', () => {
     const store = new Map()
     vi.stubGlobal('localStorage', { setItem: store.set.bind(store), getItem: store.get.bind(store) })
     const state = newGame()
-    expect(state.settings).toMatchObject({ musicVolume: .75, ambienceVolume: .45, sfxVolume: .8 })
+    expect(state.settings).toMatchObject({ musicVolume: .38, ambienceVolume: .45, sfxVolume: .8 })
     Object.assign(state.settings, { musicVolume: 0, ambienceVolume: .29, sfxVolume: .99, muted: true })
     save('auto', state)
     expect(load('auto')?.settings).toEqual(state.settings)
@@ -217,7 +216,7 @@ describe('Web Audio and game state', () => {
   it('routes outdoor sound through the walls, leaving indoor sources and the other buses separate', () => {
     const s = new Synth(new TestContext() as unknown as AudioContext)
     s.mix(newGame().settings, false)
-    expect([s.music, s.ambience, s.sfx].map(bus => bus.gain.value)).toEqual([.75, .45, .8])
+    expect([s.music, s.ambience, s.sfx].map(bus => bus.gain.value)).toEqual([.38, .45, .8])
     expect(s.outside).toMatchObject({ outputs: [s.walls] })
     expect(s.walls).toMatchObject({ outputs: [s.ambience] })
     expect(s.inside).toMatchObject({ outputs: [s.ambience] })
@@ -260,18 +259,18 @@ describe('Web Audio and game state', () => {
       expect(ctx.oscillators).toHaveLength(0)
       state.hours += 24
       audio.update(state, frame)
-      expect(ctx.oscillators).toHaveLength(6)
+      expect(ctx.oscillators).toHaveLength(8)
       state.plots.cabin.stage = 'roof'
       audio.update(state, frame)
       state.plots.cabin.stage = 'fortress'
       audio.update(state, frame)
-      expect(ctx.oscillators).toHaveLength(18)
+      expect(ctx.oscillators).toHaveLength(8)
       const wedding = { id: 'wedding', key: 'wedding-1' } as const
       state.community.pending.push(wedding)
       audio.update(state, frame)
       audio.occasion(wedding)
       audio.update(state, frame)
-      expect(ctx.oscillators).toHaveLength(24)
+      expect(ctx.oscillators).toHaveLength(8)
       expect(schedule).toHaveBeenLastCalledWith(expect.any(Synth), 'dance')
     } finally { schedule.mockRestore() }
   })
@@ -295,7 +294,7 @@ describe('Web Audio and game state', () => {
     audio.occasion(christmas)
     audio.occasion(christmas)
     audio.occasion({ id: 'boundary1', key: 'saga' })
-    expect(ctx.oscillators).toHaveLength(6)
+    expect(ctx.oscillators).toHaveLength(8)
     state.livestock = { adoptCat: 0, buyCow: 0, buyDog: 0, buyRooster: 0 }
     state.guest.phase = 'arriving'
     state.stoveHours = 5
