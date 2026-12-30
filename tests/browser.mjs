@@ -104,6 +104,14 @@ try {
   await page.keyboard.press('Space')
   await active(0)
   await click('[data-menu=settings]')
+  for (const [setting, initial] of Object.entries({ musicVolume: 75, ambienceVolume: 45, sfxVolume: 80 })) {
+    const slider = loc(`[data-setting="${setting}"]`)
+    await expect(slider).toHaveValue(String(initial))
+    await slider.press('ArrowLeft')
+    await expect(loc(`[data-setting-value="${setting}"]`)).toHaveText(`${initial - 1}%`)
+    assert.equal((await saved()).settings[setting], (initial - 1) / 100)
+    await slider.press('ArrowRight')
+  }
   await click('[data-light=night]')
   await loc('[data-preview=season]').selectOption('Зима')
   await loc('[data-preview=weather]').selectOption('snow')

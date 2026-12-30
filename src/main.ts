@@ -60,11 +60,16 @@ async function start(root: HTMLElement) {
     library.preload(['elder_idle', 'hero_daily_full', 'campfire', 'tent_military']),
   ])
   const audio = new GameAudio()
+  audio.setMix(state.settings)
+  audio.visibility(document.hidden)
+  for (const event of ['pointerdown', 'pointerup', 'touchend', 'keydown'])
+    root.addEventListener(event, () => audio.unlock(), { passive: true, capture: true })
+  window.addEventListener('pagehide', () => audio.visibility(true))
+  window.addEventListener('pageshow', () => audio.visibility(document.hidden))
+  document.addEventListener('visibilitychange', () => audio.visibility(document.hidden))
   const loop = createLoop(message => hud.notify(message), action => {
     if (action === 'chop' || action === 'chopGrove') audio.play('fall')
   })
-  root.addEventListener('pointerdown', () => audio.unlock(), { passive: true })
-  root.addEventListener('keydown', () => audio.unlock())
   let indoors = false
   let swapping = false
   let selectedProp: YardProp | undefined
@@ -217,7 +222,6 @@ async function start(root: HTMLElement) {
         else {
           hud.closePanel()
           const destination = loop.moveInside(state, id, () => {
-            if (id === 'chest') audio.play('paper')
             hud.openTarget(id)
           })
           if (!destination) hud.notify('До цього місця немає проходу.')
@@ -234,7 +238,6 @@ async function start(root: HTMLElement) {
       if (['chop', 'chopGrove', 'uproot', 'forage', 'clear', 'pickMushrooms', 'pickApples'].includes(action)) return issue(id, action)
     }
     hud.select()
-    if (id === 'komora' || id === 'bag') audio.play('paper')
     if (fromMenu) {
       if (indoors) interior(false)
       scene?.camera.focus(sitePosition(state, id))
@@ -336,9 +339,10 @@ async function start(root: HTMLElement) {
       hud.dismissGuest()
       changed(!wasEndorsed && state.elder.endorsed ? 'Відкрито ярмарок і толоку. Завітайте в «Сусіди / Подорожі».' : undefined)
     },
+    occasion: entry => audio.occasion(entry),
     community(id, key, choice) {
       if (!answerEvent(state, id, key, choice)) return
-      audio.play('feast')
+      if (id !== 'memorial') audio.play('feast')
       hud.dismissGuest()
       changed(key.startsWith('preview-') ? 'Перегляд завершено.' : 'Рішення збережено в календарі.')
     },
@@ -402,7 +406,10 @@ async function start(root: HTMLElement) {
     },
     wildlifeSeen: autosave,
     newGame(name, preferred) {
-      replace(newGame(name, preferred))
+      const next = newGame(name, preferred)
+      const { muted, musicVolume, ambienceVolume, sfxVolume } = state.settings
+      Object.assign(next.settings, { muted, musicVolume, ambienceVolume, sfxVolume })
+      replace(next)
     },
     familyChanged: () => changed(),
     settings(settings) {
@@ -461,9 +468,12 @@ async function start(root: HTMLElement) {
     hud.positionOverlay(view, state)
     const preview = hud.atmospherePreview
     const activity = loop.activity
-    audio.update(state, indoors, preview.weather ?? weatherAt(state.hours, view.season),
-      preview.time ? dayPartHours[preview.time] : state.hours % 24, activity.walking, activity.working,
-      !hasGame || !hud.effectiveSpeed)
+    if (hasGame) audio.update(state, {
+      indoors, season: view.season, camera: view.camera.mapCenter,
+      weather: preview.weather ?? weatherAt(state.hours, view.season),
+      hour: preview.time ? dayPartHours[preview.time] : state.hours % 24,
+      walking: activity.walking, working: activity.working, quiet: !hud.effectiveSpeed,
+    })
     uiTime += elapsed
     if (uiTime >= .16) {
       uiTime = 0
@@ -478,7 +488,6 @@ async function start(root: HTMLElement) {
   document.addEventListener('visibilitychange', () => {
     skipElapsed = true
     hud.updated(state)
-    audio.setMix(state.settings)
     if (document.visibilityState === 'hidden') autosave()
   })
 }

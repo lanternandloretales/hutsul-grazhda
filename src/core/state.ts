@@ -22,7 +22,10 @@ export interface GameState {
   room: { position: Point; facing: number }
   lastSpeed: Exclude<Speed, 0>
   fireRemoved: boolean
-  settings: { freeTime: boolean; muted: boolean; volume: number; contrast: number; sharpness: number; goalCollapsed: boolean }
+  settings: {
+    freeTime: boolean; muted: boolean; musicVolume: number; ambienceVolume: number; sfxVolume: number
+    contrast: number; sharpness: number; goalCollapsed: boolean
+  }
   dynasty: Dynasty
   chronicle: ChronicleEntry[]
   survival: {
@@ -78,7 +81,10 @@ export function newGame(name?: string, preferred: FamilyNames = { spouse: '', da
     room: { position: { x: 538, y: 252 }, facing: -1 },
     lastSpeed: 1,
     fireRemoved: false,
-    settings: { freeTime: false, muted: false, volume: .55, contrast: .18, sharpness: .65, goalCollapsed: false },
+    settings: {
+      freeTime: false, muted: false, musicVolume: .75, ambienceVolume: .45, sfxVolume: .8,
+      contrast: .18, sharpness: .65, goalCollapsed: false,
+    },
     dynasty: newDynasty(),
     chronicle: [{ at: 8, text: `${hero.name} оселився біля потічка. Тут почалася історія роду.` }],
     survival: { damage: {}, spoilage: {}, care: 0, unfed: false, toolQuality: 1, toolWear: 0, forgeHours: 0, smokeHours: 0 },

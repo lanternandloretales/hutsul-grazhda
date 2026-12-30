@@ -1,4 +1,4 @@
-import { home, mapSize, project, type Point } from './map'
+import { home, mapSize, project, unproject, type Point } from './map'
 
 const movementKeys = new Map([
   ['KeyW', { x: 0, y: -1 }], ['KeyS', { x: 0, y: 1 }],
@@ -20,6 +20,11 @@ export class Camera {
   private candidate?: { time: number }
   private keys = new Set<string>()
   indoors = false
+  get mapCenter(): Point {
+    return this.image
+      ? { x: this.center.x * mapSize / this.image.width, y: this.center.y * mapSize / this.image.height }
+      : unproject(this.center)
+  }
   onTap?: (point: Point) => void
 
   constructor(private canvas: HTMLCanvasElement, private toWorld = project, private image?: { width: number; height: number }) {

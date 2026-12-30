@@ -146,9 +146,15 @@ function hand(value: unknown): Hand {
 }
 
 function decodeStepFive(state: GameState, input: Record<string, unknown>) {
-  const settings = { ...state.settings, ...record(input.settings ?? {}) }
+  const stored = record(input.settings ?? {})
+  const settings = { ...state.settings, ...stored }
+  // Preserve the relative level of the old master slider, including silence.
+  const legacy = stored.volume === undefined ? 1 : number(stored.volume, 0, 1) / .55
+  const level = (key: 'musicVolume' | 'ambienceVolume' | 'sfxVolume') =>
+    stored[key] === undefined ? Math.min(1, state.settings[key] * legacy) : number(stored[key], 0, 1)
   state.settings = {
-    freeTime: flag(settings.freeTime), muted: flag(settings.muted), volume: number(settings.volume, 0, 1),
+    freeTime: flag(settings.freeTime), muted: flag(settings.muted),
+    musicVolume: level('musicVolume'), ambienceVolume: level('ambienceVolume'), sfxVolume: level('sfxVolume'),
     contrast: number(settings.contrast, 0, .4), goalCollapsed: flag(settings.goalCollapsed),
     sharpness: number(settings.sharpness, 0, 1),
   }

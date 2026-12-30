@@ -20,7 +20,7 @@ import { activeWeaving, interiorTargetAvailable, interiorTargets, roomLevel, sto
 import { demand, animalBlock, animalPrice, away, barterCost, fairAnimals, fairTravelHours, marketGoods, marketPrice, offersAt, openMarket,
   travelers, type Deal, type MarketGood, type MarketSource, type Traveler } from '../systems/market'
 import { clearPreviews, communityEvents, eventCard, eventEffects, eventOptions, eventTitle, nextFeasts, seasonalFeasts,
-  type CommunityEvent, type SeasonalFeast } from '../systems/community'
+  type CommunityEvent, type EventEntry, type SeasonalFeast } from '../systems/community'
 import { elderCard, elderPresent } from '../systems/elder'
 import { betroth, marry, birth, canBirth, canSucceed, childAge, choosePath, heirEligible, heroAge, hire, marryChild, prioritize, requestDuty } from '../systems/dynasty'
 import { hayPerDay, damageAt, heatingHours, storageProtection, toolNames, winterWarnings } from '../systems/survival'
@@ -32,6 +32,10 @@ import { visitors, WorldOverlay } from './worldOverlay'
 import { NameDialog } from './names'
 
 type Menu = keyof typeof menus | 'settings' | 'household' | 'chronicle'
+const channels = {
+  musicVolume: 'Музика', ambienceVolume: 'Природа й погода', sfxVolume: 'Праця та інтерфейс',
+}
+type Slider = keyof typeof channels | 'contrast' | 'sharpness'
 const menuKeys: Partial<Record<string, Menu>> = {
   KeyB: 'build', KeyI: 'store', KeyK: 'store', KeyC: 'craft', KeyF: 'family', KeyL: 'chronicle',
 }
@@ -194,6 +198,7 @@ export interface HudCallbacks {
   familyChanged: () => void
   settings: (settings: Partial<GameState['settings']>) => void
   sound: (effect: Effect) => void
+  occasion: (entry: EventEntry) => void
   succession: () => void
 }
 
@@ -322,9 +327,9 @@ export class Hud {
     this.panel.addEventListener('input', event => {
       const control = event.target
       if (!(control instanceof HTMLInputElement)) return
-      if (control.dataset.setting === 'volume') this.callbacks.settings({ volume: Number(control.value) / 100 })
-      if (control.dataset.setting === 'contrast') this.callbacks.settings({ contrast: Number(control.value) / 100 })
-      if (control.dataset.setting === 'sharpness') this.callbacks.settings({ sharpness: Number(control.value) / 100 })
+      const key = control.dataset.setting
+      if (key && (Object.hasOwn(channels, key) || key === 'contrast' || key === 'sharpness'))
+        this.callbacks.settings({ [key]: Number(control.value) / 100 })
     })
     this.panel.addEventListener('change', event => {
       const control = event.target
@@ -493,7 +498,7 @@ export class Hud {
   private updateSettings(state: GameState) {
     if (this.menu !== 'settings') return
     for (const slider of this.panel.querySelectorAll<HTMLInputElement>('input[data-setting]')) {
-      const key = slider.dataset.setting as 'volume' | 'contrast' | 'sharpness'
+      const key = slider.dataset.setting as Slider
       const value = Math.round(state.settings[key] * 100)
       if (slider.valueAsNumber !== value) slider.value = String(value)
       this.set(`[data-setting-value="${key}"]`, `${value}%`)
@@ -529,6 +534,7 @@ export class Hud {
   }
 
   openTarget(id: string) {
+    if (this.target !== id) this.callbacks.sound('paper')
     if (this.target !== id) this.panel.scrollTop = 0
     this.closeTip()
     this.menu = undefined
@@ -627,7 +633,9 @@ export class Hud {
 
   showCommunity(id: CommunityEvent, key: string) {
     const state = this.callbacks.state()
-    if (this.dialogOpen || !state.community.pending.some(entry => entry.id === id && entry.key === key)) return
+    const invitation = state.community.pending.find(entry => entry.id === id && entry.key === key)
+    if (this.dialogOpen || !invitation) return
+    this.callbacks.occasion(invitation)
     const card = eventCard(state, id, key)
     const actions = eventOptions(state, id).map(choice => button(
       `${choice.label}<small>${eventEffects(choice)}</small>`, `data-answer-event="${id}" data-event-key="${key}" data-choice="${choice.id}"`,
@@ -638,6 +646,7 @@ export class Hud {
   }
 
   private showStory(kind: string, title: string, description: string, actions: string, image?: SpriteKey) {
+    this.callbacks.sound('paper')
     this.closeTip()
     this.guest.dataset.event = kind
     this.guest.innerHTML = `<article class="event-card">
@@ -987,9 +996,12 @@ export class Hud {
       return this.heading('Налаштування') + `<div class="panel-actions">
         ${button('Вільний хід часу · ' + (state.settings.freeTime ? 'увімкнено' : 'вимкнено'), 'data-free-time role="switch" aria-checked="' + state.settings.freeTime + '"')}
         <small>Тактичний час зупиняється, коли герой виконав усі накази.</small></div><fieldset class="atmosphere-settings">
-        <legend>Звук і карта</legend>
-        <label for="sound-volume">Гучність <output data-setting-value="volume"></output></label>
-        <input id="sound-volume" type="range" min="0" max="100" step="1" data-setting="volume">
+        <legend>Звук</legend>
+        ${Object.entries(channels).map(([key, label]) => `
+          <label for="${key}">${label} <output data-setting-value="${key}"></output></label>
+          <input id="${key}" type="range" min="0" max="100" step="1" data-setting="${key}">`).join('')}
+      </fieldset><fieldset class="atmosphere-settings">
+        <legend>Карта</legend>
         <label for="map-contrast">Контраст <output data-setting-value="contrast"></output></label>
         <input id="map-contrast" type="range" min="0" max="40" step="1" data-setting="contrast">
         <label for="map-sharpness">Різкість фону <output data-setting-value="sharpness"></output></label>
@@ -1417,7 +1429,7 @@ export class Hud {
     this.panel.scrollTop = 0
     this.refreshPanel(true)
     this.updateSettings(this.callbacks.state())
-    if (['chronicle', 'store', 'saves', 'family'].includes(next)) this.callbacks.sound('paper')
+    this.callbacks.sound('paper')
   }
 
   private showQueue() {

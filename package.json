@@ -9,6 +9,7 @@
     "test:stress": "node tests/stress.mjs",
     "test:visual": "node tests/visual.mjs",
     "test:browser": "node tests/browser.mjs",
+    "test:audio": "node tests/audio-browser.mjs",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview"
   },
