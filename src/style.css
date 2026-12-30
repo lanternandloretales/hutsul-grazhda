@@ -294,7 +294,10 @@ img[data-art]:not([src]) { visibility: hidden; }
 .wedding-pair { display: flex; justify-content: center; gap: 10px; }
 .wedding-pair .portrait-card { width: min(97px, 33%); }
 .slot { display: flex; align-items: center; justify-content: space-between; gap: 7px; padding: 6px 0; border-bottom: 1px solid #9e77504d; }
-.slot button { margin: 1px; }
+.slot > div:first-child { min-width: 0; overflow-wrap: anywhere; }
+.slot > div:last-child { display: grid; gap: 4px; }
+.slot small { white-space: pre-line; line-height: 1.35; font-size: 12px; }
+.slot input { width: 100%; min-width: 0; padding: 5px; margin: 4px 0; font: inherit; border: 1px solid #9e775080; border-radius: 4px; background: #fff8e5; }
 .save-files { grid-template-columns: 1fr 1fr; margin-top: 7px; }
 .guest-dialog { width: min(420px, calc(100% - var(--left) - var(--right))); max-height: calc(100% - var(--top) - var(--bottom)); padding: 13px; overflow: auto; }
 .guest-dialog::backdrop { background: #1f2925a8; }

@@ -175,8 +175,7 @@ export class Scene {
   private eveningShadows = new Graphics()
   private markers = new Graphics()
   private swapMarkers = new Graphics()
-  private atmosphere = new Atmosphere()
-  private chips = new Graphics()
+  private atmosphere: Atmosphere
   private flames = new Graphics()
   private room: InteriorView
   private slope?: SeasonalSlope
@@ -236,6 +235,7 @@ export class Scene {
     this.toWorld = slope
       ? ({ x, y }) => ({ x: x / mapSize * slope.width, y: y / mapSize * slope.height })
       : project
+    this.atmosphere = new Atmosphere(this.toWorld)
     if (slope) {
       const bakedDetail = new Container({ eventMode: 'none' })
       const detail = new SlopeTexture(bakedDetail, slope.width, slope.height)
@@ -252,7 +252,7 @@ export class Scene {
       this.water = makeTerrain(ground, this.props)
       zoneLabels(ground)
     }
-    this.world.addChild(ground, this.eveningShadows, this.atmosphere.back, this.markers, this.props, this.chips, this.swapMarkers)
+    this.world.addChild(ground, this.eveningShadows, this.atmosphere.back, this.markers, this.props, this.swapMarkers)
     app.stage.addChild(this.world, this.atmosphere.root, this.room.root)
     this.add('tent', tent, 105, siteRadius('tent'))
     const hearth = this.add('fire', fire, 37 * fireScale, 28 * fireScale)
@@ -292,28 +292,25 @@ export class Scene {
       this.hovered = event.pointerType === 'mouse' && !event.buttons ? this.pick(this.world.toLocal(event.global)) : undefined
     })
     app.canvas.addEventListener('pointerleave', () => { this.hovered = undefined })
-    this.world.on('pointertap', event => {
-      if (!this.camera.isTap(event.nativeEvent)) return
-      const local = this.world.toLocal(event.global)
+    this.camera.onTap = point => {
+      if (document.querySelector('dialog[open]')) return
+      if (this.indoors) {
+        const furniture = this.room.pick(point)
+        if (furniture) onTarget(furniture)
+        else onMove(this.room.local(point), false)
+        return
+      }
+      const local = this.world.toLocal(point)
       const slot = this.selectedProp === undefined ? undefined : this.pickYardSlot(local)
       const hit = slot === undefined ? this.pick(local) : `yard-slot-${slot}`
       if (hit) {
-        event.stopPropagation()
         onTarget(hit)
       } else if (!this.swapping) {
         const requested = slope ? { x: local.x * mapSize / slope.width, y: local.y * mapSize / slope.height } : unproject(local)
         const destination = onMove(requested, !!slope)
         if (destination) this.moveMarker = { point: this.toWorld(destination), until: this.time + .7 }
       }
-    })
-    app.stage.on('pointertap', event => {
-      if (!this.indoors || !this.camera.isTap(event.nativeEvent)) return
-      const furniture = this.room.pick(event.global)
-      if (furniture) {
-        event.stopPropagation()
-        onTarget(furniture)
-      } else onMove(this.room.local(event.global), false)
-    })
+    }
   }
 
   static async create(container: HTMLElement, onTarget: (id: string) => void,
@@ -357,6 +354,8 @@ export class Scene {
   }
 
   interior(indoors: boolean) {
+    if (this.indoors !== indoors) this.camera.cancelGesture()
+    this.camera.indoors = indoors
     this.indoors = indoors
     this.room.root.visible = indoors
     this.world.visible = this.atmosphere.root.visible = !indoors
@@ -401,6 +400,7 @@ export class Scene {
       return
     }
     const { center, scale } = this.camera
+    this.atmosphere.budget.sample(dt)
     this.world.scale.set(scale)
     this.world.position.set(screen.width / 2 - center.x * scale, screen.height / 2 - center.y * scale)
     this.slopeWater?.update(this.time, this.season)
@@ -733,7 +733,7 @@ export class Scene {
   }
 
   private workMotion(job: Order | undefined, dt: number): WorkMotion | undefined {
-    this.chips.clear()
+    this.atmosphere.impact(-1)
     if (this.shaking) this.shaking.offset.rotation = 0
     this.shaking = undefined
     if (this.workJob !== job) this.workTime = 0
@@ -746,22 +746,17 @@ export class Scene {
     const phase = (this.workTime / .62) % 1
     const strike = Math.sin(phase * Math.PI * 2)
     const chopping = job.action === 'chop' || job.action === 'chopGrove'
-    const woodwork = chopping || job.action === 'split' || job.action === 'uproot'
+    const woodwork = chopping || job.action === 'split' || job.action === 'uproot' || job.action === 'sawBoards'
+    const masonry = job.action === 'clear' || job.action === 'gatherStone' || job.action === 'repairSite' ||
+      job.action === 'makeTools' || job.action === 'honeAxe' || job.action === 'forgeAxe' || Object.hasOwn(construction, job.action)
     const impact = (phase - .25) * .62
-    if ((woodwork || Object.hasOwn(construction, job.action)) && impact >= 0 && impact < .28) {
-      const cameraScale = this.camera.scale
+    if ((woodwork || masonry) && impact >= 0 && impact < .32) {
       if (chopping && impact < .15) {
         target.offset.rotation = toward * Math.cos(impact * 52) * (1 - impact / .15) * .021
         this.shaking = target
       }
-      const age = impact / .28
-      const cutHeight = chopping ? 19 : woodwork ? 10 : 28
-      for (let index = 0; index < 4; index++) {
-        const x = target.root.x + ((index - 1.5) * 2 - toward * age * (7 + index * 4)) / cameraScale
-        const y = target.root.y - (cutHeight + Math.sin(age * Math.PI) * (4 + index * 3)) / cameraScale
-        this.chips.circle(x, y, (index % 2 ? 1.05 : 1.5) / cameraScale)
-          .fill({ color: index % 2 ? 0xd6a76d : 0xf1ce95, alpha: 1 - age })
-      }
+      const height = chopping ? 19 : woodwork || job.action === 'clear' || job.action === 'gatherStone' ? 10 : 22
+      this.atmosphere.impact(impact / .32, target.root.x, target.root.y - height * target.worldScale, toward, woodwork)
     }
     return { toward, lean: strike * .06, push: Math.max(0, strike) * 3.6 }
   }
@@ -790,7 +785,9 @@ export class Scene {
     const time = this.time
     if (state.fireHours > 0) {
       flame(this.flames, time)
-      for (const [index, item] of sparks.entries()) {
+      const count = this.atmosphere.budget.count(sparks.length)
+      for (let index = 0; index < count; index++) {
+        const item = sparks[index]
         const phase = (time * (index < 8 ? .63 : .27) + item.offset) % 1
         const sx = Math.sin(phase * 6 + item.offset) * phase * 12 + item.drift * phase * 32
         const sy = -13 - phase * (index < 8 ? 51 : 85)
@@ -803,7 +800,7 @@ export class Scene {
     const fixtures = stage === 'roof' || stage === 'fortress' ? houseLights[stage] : undefined
     const house = fixtures && cabin.hasImage ? {
       windows: fixtures.windows.map(point => ({ ...cabin.imagePoint(point), strength: state.stoveHours > 0 ? 1 : .42 })),
-      chimney: state.stoveHours > 0 ? cabin.imagePoint(fixtures.chimney) : undefined,
+      chimney: state.stoveHours > 0 || this.season === 'Зима' ? cabin.imagePoint(fixtures.chimney) : undefined,
     } : undefined
     const hearth = this.toWorld(fire)
     const torch = this.hero.root.visible && state.torchHours > 0 ? {
@@ -820,5 +817,6 @@ export class Scene {
     this.atmosphere.render(this.app.renderer, time, hours, weather, width, height, this.world.position, this.camera.scale,
       state.fireHours > 0 ? { point: { x: hearth.x, y: hearth.y - 9 * this.objectScale * fireScale }, scale: this.objectScale * fireScale } : undefined,
       house, torch, stations)
+    this.atmosphere.seasonal(time, this.season, hours, weather, state.trees)
   }
 }

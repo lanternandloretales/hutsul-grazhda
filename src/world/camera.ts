@@ -4,7 +4,7 @@ const movementKeys = new Map([
   ['KeyW', { x: 0, y: -1 }], ['KeyS', { x: 0, y: 1 }],
   ['KeyA', { x: -1, y: 0 }], ['KeyD', { x: 1, y: 0 }],
 ])
-const dragThreshold = 10
+const dragThreshold = 9
 const tapDuration = 350
 
 export class Camera {
@@ -14,70 +14,78 @@ export class Camera {
   private halfHeight = 0
   private destination?: Point
   private zoom = 1
-  private touches = new Map<number, Point>()
-  private pinchDistance = 0
+  private targetZoom = 1
+  private anchor = { x: 0, y: 0 }
+  private contacts = new Map<number, Point>()
+  private candidate?: { time: number }
   private keys = new Set<string>()
-  private pointer?: { id: number; start: Point; time: number; center: Point; moved: boolean }
+  indoors = false
+  onTap?: (point: Point) => void
 
   constructor(private canvas: HTMLCanvasElement, private toWorld = project, private image?: { width: number; height: number }) {
     this.center = toWorld(home)
-    const zoomBy = (factor: number) => {
-      this.zoom = Math.max(1, Math.min(2.5, this.zoom * factor))
-      this.resize(canvas.clientWidth, canvas.clientHeight)
+    const zoomBy = (factor: number, x: number, y: number) => {
+      if (this.indoors) return
+      const rect = canvas.getBoundingClientRect()
+      this.destination = undefined
+      this.anchor.x = x - rect.left - rect.width / 2
+      this.anchor.y = y - rect.top - rect.height / 2
+      this.targetZoom = Math.max(1, Math.min(2.5, this.targetZoom * factor))
     }
     canvas.addEventListener('wheel', event => {
       event.preventDefault()
-      zoomBy(Math.exp(-event.deltaY * .001))
+      if (this.contacts.size) this.candidate = undefined
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? canvas.clientHeight : 1
+      zoomBy(Math.exp(-event.deltaY * unit * .0015), event.clientX, event.clientY)
     }, { passive: false })
-    const span = () => {
-      const [a, b] = this.touches.values()
-      return Math.max(1, Math.hypot(b.x - a.x, b.y - a.y))
-    }
     canvas.addEventListener('pointerdown', event => {
+      if (event.button !== 0) return
       this.destination = undefined
-      if (event.pointerType === 'touch') {
-        this.touches.set(event.pointerId, { x: event.clientX, y: event.clientY })
-        if (this.touches.size > 1) {
-          this.pointer = undefined
-          this.pinchDistance = span()
-          canvas.classList.remove('panning')
-          return
-        }
-      }
-      if (this.pointer || event.button !== 0 || !event.isPrimary) return
-      this.pointer = { id: event.pointerId, start: { x: event.clientX, y: event.clientY }, time: event.timeStamp,
-        center: { ...this.center }, moved: false }
+      this.targetZoom = this.zoom
+      const start = { x: event.clientX, y: event.clientY }
+      this.contacts.set(event.pointerId, start)
+      // Only a fresh single contact can arm a tap. Lifting a pinch finger never rearms it.
+      this.candidate = this.contacts.size === 1 && event.isPrimary ? { time: event.timeStamp } : undefined
       canvas.setPointerCapture(event.pointerId)
     })
     const move = (event: PointerEvent) => {
-      if (this.touches.has(event.pointerId)) {
-        this.touches.set(event.pointerId, { x: event.clientX, y: event.clientY })
-        if (this.touches.size === 2) {
-          const distance = span()
-          zoomBy(distance / this.pinchDistance)
-          this.pinchDistance = distance
-          return
+      const previous = this.contacts.get(event.pointerId)
+      if (!previous) return
+      const { clientX: x, clientY: y } = event
+      let dx = x - previous.x, dy = y - previous.y
+      if (this.candidate && Math.hypot(dx, dy) < dragThreshold) return
+      this.candidate = undefined
+      if (this.contacts.size === 2) {
+        for (const other of this.contacts.values()) {
+          if (other === previous) continue
+          const span = Math.max(1, Math.hypot(previous.x - other.x, previous.y - other.y))
+          zoomBy(Math.max(1, Math.hypot(x - other.x, y - other.y)) / span, (x + other.x) / 2, (y + other.y) / 2)
+          dx /= 2
+          dy /= 2
         }
       }
-      const pointer = this.pointer
-      if (!pointer || pointer.id !== event.pointerId) return
-      const x = event.clientX - pointer.start.x
-      const y = event.clientY - pointer.start.y
-      if (!pointer.moved && Math.hypot(x, y) < dragThreshold) return
-      pointer.moved = true
+      previous.x = x
+      previous.y = y
+      if (this.indoors || this.contacts.size > 2) return
       canvas.classList.add('panning')
-      this.center = this.clamp({ x: pointer.center.x - x / this.scale, y: pointer.center.y - y / this.scale })
+      this.center = this.clamp({ x: this.center.x - dx / this.scale, y: this.center.y - dy / this.scale })
     }
     const cancel = (event: PointerEvent) => {
-      this.touches.delete(event.pointerId)
-      if (this.pointer?.id !== event.pointerId) return
-      this.pointer = undefined
-      canvas.classList.remove('panning')
+      if (!this.contacts.delete(event.pointerId)) return
+      this.candidate = undefined
+      if (!this.contacts.size) canvas.classList.remove('panning')
     }
     canvas.addEventListener('pointermove', move)
     canvas.addEventListener('pointerup', event => {
-      if (this.pointer?.id === event.pointerId) move(event)
+      if (!this.contacts.has(event.pointerId)) return
+      move(event)
+      const tap = this.candidate && event.timeStamp - this.candidate.time < tapDuration && event.button === 0
       cancel(event)
+      if (tap) {
+        const rect = canvas.getBoundingClientRect()
+        const x = event.clientX - rect.left, y = event.clientY - rect.top
+        if (x >= 0 && x < rect.width && y >= 0 && y < rect.height) this.onTap?.({ x, y })
+      }
     })
     canvas.addEventListener('pointercancel', cancel)
     canvas.addEventListener('lostpointercapture', cancel)
@@ -89,14 +97,15 @@ export class Camera {
       event.preventDefault()
     })
     window.addEventListener('keyup', event => this.keys.delete(event.code))
-    window.addEventListener('blur', () => this.keys.clear())
+    window.addEventListener('blur', () => this.cancelGesture())
   }
 
-  isTap(event: unknown) {
-    const pointer = this.pointer
-    return event instanceof PointerEvent && pointer?.id === event.pointerId && !pointer.moved &&
-      event.timeStamp - pointer.time < tapDuration &&
-      Math.hypot(event.clientX - pointer.start.x, event.clientY - pointer.start.y) < dragThreshold
+  cancelGesture() {
+    this.keys.clear()
+    this.contacts.clear()
+    this.candidate = undefined
+    this.targetZoom = this.zoom
+    this.canvas.classList.remove('panning')
   }
 
   resize(width: number, height: number) {
@@ -109,6 +118,16 @@ export class Camera {
   }
 
   update(seconds: number) {
+    if (this.indoors) return
+    if (this.zoom !== this.targetZoom) {
+      const old = this.scale
+      const center = this.center
+      this.zoom += (this.targetZoom - this.zoom) * (1 - Math.exp(-seconds * 19))
+      if (Math.abs(this.targetZoom - this.zoom) < .0001) this.zoom = this.targetZoom
+      this.resize(this.canvas.clientWidth, this.canvas.clientHeight)
+      const delta = 1 / old - 1 / this.scale
+      this.center = this.clamp({ x: center.x + this.anchor.x * delta, y: center.y + this.anchor.y * delta })
+    }
     let x = 0
     let y = 0
     for (const key of this.keys) {
@@ -117,7 +136,7 @@ export class Camera {
       y += direction.y
     }
     const magnitude = Math.hypot(x, y)
-    if (magnitude && !document.querySelector('dialog[open]')) {
+    if (magnitude && !document.querySelector('dialog[open], input:focus, textarea:focus, select:focus, [contenteditable]:focus')) {
       this.destination = undefined
       const stride = seconds * 480 / this.scale / magnitude
       this.center = this.clamp({ x: this.center.x + x * stride, y: this.center.y + y * stride })
@@ -130,18 +149,17 @@ export class Camera {
     }
   }
 
-  glideTo({ x, y }: Point) { this.destination = { x, y } }
+  glideTo({ x, y }: Point) { this.targetZoom = this.zoom; this.destination = { x, y } }
   focus(point: Point) {
+    this.targetZoom = this.zoom
     this.destination = undefined
     this.center = this.clamp(this.toWorld(point))
   }
 
   reset(point: Point) {
-    this.keys.clear()
-    this.touches.clear()
+    this.cancelGesture()
     this.zoom = 1
-    this.pointer = undefined
-    this.canvas.classList.remove('panning')
+    this.resize(this.canvas.clientWidth, this.canvas.clientHeight)
     this.focus(point)
   }
 

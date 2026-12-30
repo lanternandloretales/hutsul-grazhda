@@ -9,7 +9,8 @@ type View = 'full' | 'portrait'
 export const heiress = (state: GameState) =>
   state.dynasty.currentHeir !== undefined && state.family.children[state.dynasty.currentHeir]?.kind === 'daughter'
 const heavyWork = new Set<string>([
-  'chop', 'chopGrove', 'gatherStone', 'uproot', 'clear', 'split', 'till', 'sow', 'harvest', 'gatherHay', 'plantApple', ...stoveUpgrades,
+  'chop', 'chopGrove', 'gatherStone', 'uproot', 'clear', 'split', 'till', 'sow', 'harvest', 'gatherHay', 'plantApple',
+  'sawBoards', 'repairSite', 'honeAxe', 'makeTools', 'forgeAxe', ...stoveUpgrades,
 ])
 
 export const usesWorkSprite = (action: string) => heavyWork.has(action) || Object.hasOwn(construction, action)

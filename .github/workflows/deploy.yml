@@ -1,0 +1,58 @@
+name: Publish game to GitHub Pages
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+        env:
+          VITE_PAGES_WEBP: 'true'
+      - name: Pack sprites for mobile and check the Pages size budget
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y webp
+          # Keep the four full-resolution slopes and both PWA icons unchanged.
+          for src in dist/assets/{animals,buildings,characters,interior,items,nature,ui}/*.png; do
+            resize=(0 768)
+            if [[ "$src" == */interior_shell_* ]]; then resize=(1440 0); fi
+            cwebp -quiet -mt -lossless -m 2 -resize "${resize[@]}" "$src" -o "${src%.png}.webp"
+            rm -- "$src"
+          done
+          du -sh dist
+          test "$(du -sb dist | cut -f1)" -lt 1000000000
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@v4

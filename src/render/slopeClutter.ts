@@ -15,7 +15,7 @@ const rapids = [
 const stream = [[26, 74.8, .8], [33, 80.5, 1.5], [43, 86.9, 2], [51, 92.2, 1.6],
   [57, 93.6, 1.4], [66, 90.1, 2.5], [74, 86.9, 2.5], [84, 82.3, 2], [93, 76.2, 2.8], [100, 69, 2.8]]
 
-function channelAt(y: number) {
+export function channelAt(y: number) {
   const end = stream.findIndex(([row]) => row > y)
   const [startY, center, width] = stream[end - 1]
   const [endY, nextCenter, nextWidth] = stream[end]

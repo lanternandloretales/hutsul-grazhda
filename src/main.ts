@@ -2,7 +2,7 @@ import './style.css'
 import { GameAudio } from './core/audio'
 import { seasonAt } from './core/calendar'
 import { cancelOrder, createLoop, order, setSpeed } from './core/game'
-import { clearAutosave, decode, load, save, saveTitle } from './core/saves'
+import { importSave, load, migrateAutosave, save, saveTitle } from './core/saves'
 import { newGame, type GameState } from './core/state'
 import { dayPartHours, weatherAt } from './core/weather'
 import { Scene } from './render/scene'
@@ -32,6 +32,11 @@ async function start(root: HTMLElement) {
     }
   }
   catch { startupNotice = 'Не вдалося відкрити автозбереження. За потреби завантажте місце або файл JSON.' }
+
+  if (!startupNotice) {
+    try { migrateAutosave() }
+    catch { startupNotice = 'Не вдалося створити резервну копію. Експортуйте поступ у JSON.' }
+  }
 
   function autosave() {
     if (!hasGame) return
@@ -97,6 +102,7 @@ async function start(root: HTMLElement) {
   }
   function replace(next: GameState) {
     session++
+    lastTap = undefined
     state = next
     hasGame = true
     uiTime = 0
@@ -360,9 +366,9 @@ async function start(root: HTMLElement) {
       scene?.camera.focus(point)
     },
     interior,
-    save(id) {
+    save(id, title) {
       try {
-        save(id, state)
+        save(id, state, title)
         hud.notify(`Записано · ${saveTitle(id)}`)
         hud.refreshPanel(true)
       } catch { hud.notify('Браузер не дав записати збереження. Скористайтеся експортом JSON.') }
@@ -378,12 +384,13 @@ async function start(root: HTMLElement) {
     async import(file) {
       const current = ++session
       try {
-        if (file.size > 8_000_000) throw new Error('Файл завеликий для збереження гри.')
-        const json = await file.text()
+        const next = await importSave(file)
         if (session !== current) return
-        replace(decode(json))
+        replace(next)
         hud.notify('Поступ відновлено з файлу JSON.')
-      } catch { hud.notify('Не вдалося відкрити файл збереження. Перевірте формат і версію гри.') }
+      } catch {
+        if (session === current) hud.importError()
+      }
     },
     guest(reply) {
       const message = answerGuest(state, reply, text => hud.notify(text))
@@ -395,9 +402,7 @@ async function start(root: HTMLElement) {
     },
     wildlifeSeen: autosave,
     newGame(name, preferred) {
-      const next = newGame(name, preferred)
-      try { clearAutosave() } catch { /* autosave reports unavailable storage */ }
-      replace(next)
+      replace(newGame(name, preferred))
     },
     familyChanged: () => changed(),
     settings(settings) {
@@ -467,7 +472,7 @@ async function start(root: HTMLElement) {
   })
   window.setInterval(() => {
     autosave()
-    hud.refreshPanel(true)
+    hud.refreshAutosave()
   }, 15_000)
   window.addEventListener('pagehide', autosave)
   document.addEventListener('visibilitychange', () => {

@@ -1,6 +1,11 @@
 import { CanvasSource, Container, Rectangle, RenderTexture, Sprite, Texture, type Renderer } from 'pixi.js'
 import type { Weather } from '../core/weather'
-import type { Point } from '../world/map'
+import type { Season } from '../core/calendar'
+import type { GameState } from '../core/state'
+import { mapSize, trees, type Point } from '../world/map'
+import { channelAt } from './slopeClutter'
+import { treeAsset } from './variants'
+import { ParticleBudget } from './particleBudget'
 import { generator } from './terrain'
 
 type Light = readonly [hour: number, color: number, night: number, lamp: number]
@@ -79,6 +84,7 @@ interface Particle { sprite: Sprite; x: number; y: number; seed: number }
 const wrap = (value: number) => value - Math.floor(value)
 
 export class Atmosphere {
+  readonly budget = new ParticleBudget()
   readonly back = new Container({ eventMode: 'none' })
   readonly root = new Container({ eventMode: 'none' })
   private front = new Container()
@@ -96,14 +102,36 @@ export class Atmosphere {
   private rain = this.pool(this.front, this.atlas.rain, 54)
   private distantSnow = this.pool(this.back, this.atlas.snow, 28)
   private nearSnow = this.pool(this.front, this.atlas.snow, 22)
-  private leaves = this.pool(this.front, this.atlas.leaf, 10)
+  private leaves: (Particle & { tree: number; base: Point })[]
+  private flies = this.pool(this.fixtures, this.atlas.glow, 9)
+  private motes = this.pool(this.front, this.atlas.glow, 26)
+  private drift = this.pool(this.front, this.atlas.glow, 14)
+  private debris = this.pool(this.fixtures, Texture.WHITE, 7)
   private glow = Array.from({ length: 6 }, () => ({
     light: this.stamp(this.rays, this.atlas.glow, 0xffffc0),
     ember: this.stamp(this.fixtures, this.atlas.glow, 0xffb15c),
   }))
   private smoke = this.pool(this.fixtures, this.atlas.glow, 7)
 
-  constructor() {
+  constructor(toWorld: (point: Point) => Point) {
+    const deciduous = trees.map((_, i) => i).filter(i => /^(beech|birch)_/.test(treeAsset(i, 'Осінь')))
+    this.leaves = this.pool(this.fixtures, this.atlas.leaf, deciduous.length * 2).map((particle, i) => {
+      const tree = deciduous[i % deciduous.length]
+      particle.sprite.tint = i % 2 ? 0xff5939 : 0xffea90
+      return { ...particle, tree, base: toWorld(trees[tree]) }
+    })
+    this.flies.forEach((fly, index) => {
+      const row = 30 + index * 8
+      const { center, width } = channelAt(row)
+      const bank = center + (index % 2 ? -1 : 1) * (width + .7)
+      const point = toWorld({ x: bank * mapSize / 100, y: row * mapSize / 100 })
+      fly.x = point.x
+      fly.y = point.y
+      fly.sprite.tint = 0xd8ff72
+      fly.sprite.blendMode = 'add'
+    })
+    for (const { sprite } of this.motes) sprite.tint = 0xffe390
+    for (const { sprite } of this.drift) sprite.tint = 0xddebff
     this.illumination.addChild(this.sky, this.weather, this.vignette, this.rays)
     this.root.addChild(this.shading, this.fixtures, this.front)
     for (const { light, ember } of this.glow) light.blendMode = ember.blendMode = 'add'
@@ -141,34 +169,100 @@ export class Atmosphere {
       this.light(ember, lamps[index], size * .37, size * .31, strength * flicker * .27)
     }
     renderer.render({ container: this.illumination, target: this.lightMap, clear: true })
-    for (const [index, { sprite, seed }] of this.smoke.entries()) {
-      sprite.visible = !!house?.chimney
-      if (!house?.chimney) continue
+    const count = this.budget.count(this.smoke.length)
+    for (let index = 0; index < this.smoke.length; index++) {
+      const { sprite, seed } = this.smoke[index]
+      sprite.visible = !!house?.chimney && index < count
+      if (!sprite.visible || !house?.chimney) continue
       const { point, scale } = house.chimney
-      const age = wrap(time * .31 + index / this.smoke.length)
-      const drift = weather === 'wind' ? 28 : 13
-      sprite.position.set(point.x + (drift * age + Math.sin(age * 4 + seed * 3) * age * 6) * scale, point.y - 32 * age * scale)
-      sprite.setSize((8 + age * 21) * scale, (7 + age * 16) * scale)
-      sprite.tint = 0xcad0d4
+      const age = wrap(time * .27 + index / count)
+      const wind = weather === 'wind' ? 49 : weather === 'snow' || weather === 'rain' ? 25 : 10
+      sprite.position.set(point.x + (wind * age + Math.sin(time * 1.6 + seed * 3) * 6) * age * scale, point.y - 48 * age * scale)
+      sprite.setSize((11 + age * 29) * scale, (10 + age * 24) * scale)
+      sprite.tint = 0xb6c6d8
       sprite.alpha = Math.sin(Math.PI * age) * (weather === 'rain' ? .30 : .44)
     }
 
     const compact = Math.min(width, height) < 550
-    this.particles(this.rain, weather === 'rain', compact ? 36 : 54, (sprite, x, y, seed) => {
+    const drops = weather === 'rain' ? this.budget.count(compact ? 36 : 54) : 0
+    for (let i = 0; i < this.rain.length; i++) {
+      const { sprite, x, y, seed } = this.rain[i]
+      sprite.visible = i < drops
+      if (!sprite.visible) continue
       sprite.position.set(wrap(x + time * (.10 + seed * .035)) * width, wrap(y + time * (.80 + seed * .6)) * height)
       sprite.setSize(9 + seed * 4, 13 + seed * 11)
       sprite.alpha = .29 + seed * .21
-    })
+    }
     this.snow(this.distantSnow, time, width, height, weather === 'snow', compact ? 20 : 28, false)
     this.snow(this.nearSnow, time, width, height, weather === 'snow', compact ? 15 : 22, true)
-    this.particles(this.leaves, weather === 'wind', compact ? 6 : 10, (sprite, x, y, seed) => {
+  }
+
+  seasonal(time: number, season: Season, hour: number, weather: Weather, forest: GameState['trees']) {
+    const { width, height } = this.size
+    const day = hour >= 6 && hour < 20
+    const warm = season === 'Весна' || season === 'Літо'
+    const clear = weather === 'clear'
+    const dust = warm && day && clear ? this.budget.count(height < 550 ? 14 : 26) : 0
+    for (let i = 0; i < this.motes.length; i++) {
+      const { sprite, x, y, seed } = this.motes[i]
+      sprite.visible = i < dust
+      if (!sprite.visible) continue
+      const phase = time * (.6 + seed) + x * 12
+      sprite.position.set(wrap(x + time * .009) * width + Math.sin(phase) * 5, wrap(y - time * .012) * height)
+      sprite.setSize(4 + seed * 5)
+      sprite.alpha = .12 + .58 * Math.sin(phase) ** 2
+    }
+    const lit = season === 'Літо' && !day && clear ? this.budget.count(this.flies.length) : 0
+    for (let i = 0; i < this.flies.length; i++) {
+      const { sprite, x, y, seed } = this.flies[i]
+      sprite.visible = i < lit
+      if (!sprite.visible) continue
+      const phase = time * (.8 + seed * .4) + seed * 12
+      sprite.position.set(x + Math.cos(phase) * 17, y - 15 + Math.sin(phase * 1.7) * 9)
+      sprite.setSize(16)
+      sprite.alpha = .08 + .87 * Math.sin(phase * 1.6) ** 4
+    }
+    const leaves = season === 'Осінь' ? this.budget.count(this.leaves.length) : 0
+    for (let i = 0; i < this.leaves.length; i++) {
+      const { sprite, tree, base, seed, x, y } = this.leaves[i]
+      sprite.visible = i < leaves && forest[tree] === 'tree'
+      if (!sprite.visible) continue
+      const age = wrap(y + time * (.105 + seed * .06))
       const swing = time * (1.35 + seed) + seed * 20
-      sprite.position.set(wrap(x + time * (.045 + seed * .033) + .016 * Math.sin(swing)) * width,
-        wrap(y + time * (.035 + seed * .037)) * height)
+      sprite.position.set(base.x + (x - .5) * 94 + (weather === 'wind' ? 130 : 33) * age + 19 * Math.sin(swing),
+        base.y - (1 - age) * (135 + seed * 65) + 4 * Math.cos(swing))
       sprite.rotation = swing * .67
-      sprite.setSize(5 + 4 * seed, 2 + 4 * Math.abs(Math.sin(swing)))
-      sprite.alpha = .65 + seed * .18
-    })
+      sprite.setSize(12 + 5 * seed, 4 + 7 * Math.abs(Math.sin(swing)))
+      sprite.alpha = .94 * Math.sin(age * Math.PI)
+    }
+    const gust = season === 'Зима' && weather === 'wind' ? this.budget.count(this.drift.length) : 0
+    for (let i = 0; i < this.drift.length; i++) {
+      const { sprite, x, y, seed } = this.drift[i]
+      sprite.visible = i < gust
+      if (!sprite.visible) continue
+      const phase = wrap(x + time * (.16 + seed * .14))
+      sprite.position.set(phase * width, (.48 + y * .5) * height + 9 * Math.sin(phase * 12))
+      sprite.setSize(65 + 90 * seed, 5 + 7 * seed)
+      sprite.alpha = .24 * Math.sin(phase * Math.PI)
+    }
+  }
+
+  impact(age: number, x = 0, y = 0, toward = 1, wood = false) {
+    const count = age >= 0 && age < 1 ? this.budget.count(this.debris.length) : 0
+    for (let i = 0; i < this.debris.length; i++) {
+      const { sprite, seed } = this.debris[i]
+      sprite.visible = i < count
+      if (!sprite.visible) continue
+      const dust = !wood && i % 2 === 0
+      const dx = (i % 3 === 0 ? 1 : -1) * toward * (12 + seed * 26)
+      const lift = dust ? age * 18 : 4 * age * (1 - age) * (8 + seed * 17) - age * age * 10
+      sprite.position.set(x + age * dx, y - lift)
+      sprite.texture = dust ? this.atlas.glow : Texture.WHITE
+      sprite.tint = wood ? i % 2 ? 0xd48f4b : 0xffdb98 : dust ? 0xdbccb3 : 0xffdf79
+      sprite.rotation = seed * 6 + age * (wood ? 9 : 2)
+      sprite.setSize(dust ? 12 + age * 28 : 5 + seed * 3, dust ? 10 + age * 18 : wood ? 3 : 1.8)
+      sprite.alpha = (1 - age) * (dust ? .56 : 1)
+    }
   }
 
   private light(sprite: Sprite, lamp: Lamp | undefined, width: number, height: number, opacity: number) {
@@ -180,21 +274,17 @@ export class Atmosphere {
   }
 
   private snow(pool: Particle[], time: number, width: number, height: number, active: boolean, count: number, near: boolean) {
-    this.particles(pool, active, count, (sprite, x, y, seed) => {
+    const limit = active ? this.budget.count(count) : 0
+    for (let i = 0; i < pool.length; i++) {
+      const { sprite, x, y, seed } = pool[i]
+      sprite.visible = i < limit
+      if (!sprite.visible) continue
       const swing = Math.sin(time * (1 + seed) + x * 11)
       sprite.position.set(wrap(x + time * (near ? .031 : .014) + swing * (near ? .012 : .007)) * width,
         wrap(y + time * (near ? .10 + seed * .067 : .044 + seed * .044)) * height)
       const size = near ? 2.1 + seed * 2 : 1.15 + seed * 1.15
       sprite.setSize(size, size)
       sprite.alpha = near ? .49 + seed * .30 : .35 + seed * .24
-    })
-  }
-
-  private particles(pool: Particle[], active: boolean, count: number,
-    place: (sprite: Sprite, x: number, y: number, seed: number) => void) {
-    for (const [index, { sprite, x, y, seed }] of pool.entries()) {
-      sprite.visible = active && index < count
-      if (sprite.visible) place(sprite, x, y, seed)
     }
   }
 

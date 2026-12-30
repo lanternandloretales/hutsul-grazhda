@@ -8,6 +8,7 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id) {
+          if (/\/src\/(ui\/|render\/(variants|itemArt)\.ts$)/.test(id)) return 'hud'
           if (/\/src\/(core|entities|systems|world)\//.test(id)) return 'gameplay'
         },
         onlyExplicitManualChunks: true,

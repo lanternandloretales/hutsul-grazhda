@@ -8,7 +8,7 @@ import { actions, food, resumable, sites, type ActionKey } from '../systems/acti
 import { buildingIds, distance, entrance, fire, guestPlace, groveIndices, heroStart, mapSize, plots, yardProps, yardPropSlots, type PlotStage } from '../world/map'
 import { calendar } from './calendar'
 import { livestockActions } from '../systems/animals'
-import { buildings, camps, dwelling, hasInterior, hayCapacity, type DwellingPhase } from '../systems/construction'
+import { buildings, camps, dwelling, dwellingPhase, hasInterior, hayCapacity, type DwellingPhase } from '../systems/construction'
 import { wildlifeEvents, type WildlifeEventId } from '../systems/wildlife'
 import { communityEvents, eventOptions, eventTitle } from '../systems/community'
 import { elderHomes, elderVisits } from '../systems/elder'
@@ -17,7 +17,7 @@ import { chronicleLimit, writeChronicle } from './chronicle'
 
 export type SaveId = 'auto' | 1 | 2 | 3
 export const saveIds: SaveId[] = ['auto', 1, 2, 3]
-export const saveTitle = (id: SaveId) => id === 'auto' ? 'Автозбереження' : `Місце ${id}`
+export const saveTitle = (id: SaveId) => id === 'auto' ? 'Автозбереження' : `Слот ${id}`
 const key = (id: SaveId) => `grazhda.wave1.${id}`
 const invalid = () => new Error('Файл збереження пошкоджений або належить до іншої версії гри.')
 const record = (value: unknown): Record<string, unknown> => {
@@ -235,8 +235,14 @@ function migrateChronicle(state: GameState) {
 }
 
 export function decode(json: string): GameState {
-  let input: Record<string, unknown>
-  try { input = record(JSON.parse(json)) } catch { throw invalid() }
+  return decodeState(parseSave(json))
+}
+
+function parseSave(json: string) {
+  try { return record(JSON.parse(json)) } catch { throw invalid() }
+}
+
+function decodeState(input: Record<string, unknown>): GameState {
   const legacy = input.version === 1
   const separated = input.version === 7
   const stepFive = separated || input.version === 6
@@ -443,8 +449,9 @@ export function decode(json: string): GameState {
   return state
 }
 
-export function save(id: SaveId, state: GameState) {
-  localStorage.setItem(key(id), JSON.stringify(state))
+export function save(id: SaveId, state: GameState, title = '') {
+  const slotName = id === 'auto' ? '' : name(title, true)
+  localStorage.setItem(key(id), JSON.stringify(slotName ? { ...state, slotName } : state))
 }
 
 export function clearAutosave() {
@@ -456,13 +463,38 @@ export function load(id: SaveId): GameState | undefined {
   return content === null ? undefined : decode(content)
 }
 
-export function slotDescription(id: SaveId) {
+// Run at startup only. Never treat a later new game as a legacy save.
+export function migrateAutosave() {
+  const marker = 'grazhda.wave7.migrated'
+  if (localStorage.getItem(marker) !== null) return
+  if (localStorage.getItem(key(1)) === null) {
+    const previous = load('auto')
+    if (previous) save(1, previous)
+  }
+  localStorage.setItem(marker, '1')
+}
+
+export function slotInfo(id: SaveId) {
   try {
-    const state = load(id)
-    if (!state) return 'Порожньо'
+    const raw = localStorage.getItem(key(id))
+    if (raw === null) return { available: false, description: 'Порожньо' }
+    const input = parseSave(raw)
+    const state = decodeState(input)
+    const title = id === 'auto' ? undefined : input.slotName
     const date = calendar(state.hours)
-    return `${date.date} · ${date.time}`
-  } catch { return 'Недоступне збереження' }
+    const stage = state.plots.cabin.stage
+    const home = stage === 'roof' && state.houseLevel === 2 ? 'Добротна хата · світлиця'
+      : dwellingPhase(stage) ? dwelling[stage].label
+      : state.camp !== 'packed' ? camps[state.camp].label : 'Ділянка'
+    const family = 1 + Number(!!state.family.spouse) + state.family.children.length - Number(state.dynasty.currentHeir !== undefined)
+    const description = `${date.season} · ${date.date} · ${date.time}\n${home}\nРодина · ${family} ос. · ${state.money.toLocaleString('uk-UA')} кр.`
+    return { available: true, hero: state.hero.name, description, title: typeof title === 'string' ? title.slice(0, nameLimit) : '' }
+  } catch { return { available: false, description: 'Недоступне збереження' } }
+}
+
+export async function importSave(file: Blob) {
+  if (file.size > 8_000_000) throw invalid()
+  return decode(await file.text())
 }
 
 export function exportSave(state: GameState) {

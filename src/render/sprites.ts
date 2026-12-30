@@ -97,7 +97,8 @@ export class SpriteLibrary {
   }
 
   private async load(key: SpriteKey) {
-    const path = `./assets/${spritePaths[key]}`
+    const originalPath = `./assets/${spritePaths[key]}`
+    const path = import.meta.env.VITE_PAGES_WEBP === 'true' ? originalPath.replace(/\.png$/, '.webp') : originalPath
     const cache = await this.cache()
     const spriteUrl = new URL(path, document.baseURI)
     const cached = await cache?.match(spriteUrl.href).catch(() => undefined)

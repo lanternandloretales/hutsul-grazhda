@@ -1,6 +1,6 @@
 import { calendar, holidayAt, seasonAt, seasons, type Season } from '../core/calendar'
 import type { Effect } from '../core/audio'
-import { exportSave, saveIds, saveTitle, slotDescription, type SaveId } from '../core/saves'
+import { exportSave, saveIds, saveTitle, slotInfo, type SaveId } from '../core/saves'
 import type { GameState, Speed } from '../core/state'
 import { dayParts, previewWeather, weatherAt, weatherNames, type AtmospherePreview } from '../core/weather'
 import { benefit, crafts, craftKeys, tier, thresholds, titles, type Skills } from '../entities/mastery'
@@ -8,7 +8,7 @@ import { dialect, edibleGoods, foodCount, goods, tableFoods, type Good, type Mea
 import { brides, isBride, suggestedName, type BrideId, type FamilyEvent } from '../entities/family'
 import { contractKeys, contracts, duties, dutyKeys, paths, traitPair, traits, wageGoods,
   type ChildPath, type Contract, type Duty, type Hand, type WageGood } from '../entities/dynasty'
-import { needs, type Need } from '../entities/person'
+import { nameLimit, needs, type Need } from '../entities/person'
 import type { SpriteKey } from '../render/assetPaths'
 import { currency, itemArt } from '../render/itemArt'
 import type { SpriteLibrary } from '../render/sprites'
@@ -32,6 +32,10 @@ import { visitors, WorldOverlay } from './worldOverlay'
 import { NameDialog } from './names'
 
 type Menu = keyof typeof menus | 'settings' | 'household' | 'chronicle'
+const menuKeys: Partial<Record<string, Menu>> = {
+  KeyB: 'build', KeyI: 'store', KeyK: 'store', KeyC: 'craft', KeyF: 'family', KeyL: 'chronicle',
+}
+const speedKeys: Partial<Record<string, Speed>> = { Digit1: 1, Digit2: 2, Digit3: 4, Numpad1: 1, Numpad2: 2, Numpad3: 4 }
 type FamilyMember = 'hero' | 'spouse' | number
 const menus = {
   build: ['⌂', 'Будівництво', 'Житло, город і господарські споруди'],
@@ -181,7 +185,7 @@ export interface HudCallbacks {
   toggleLoom: () => void
   toggleSwap: () => void
   resetYard: () => void
-  save: (id: SaveId) => void
+  save: (id: SaveId, title: string) => void
   load: (id: SaveId) => void
   import: (file: File) => Promise<void>
   guest: (reply: Reply) => void
@@ -262,7 +266,7 @@ export class Hud {
       <div class="field-tools">
         ${button('Надвір', 'data-outside class="wood" hidden')}
         ${button('◎', 'data-focus="hero" class="wood" aria-label="Перемістити камеру до героя"')}
-        ${help('?', 'Камера: перетягніть карту мишею чи пальцем або натискайте WASD. Торкніться об’єкта для дій або двічі для швидкого наказу.', 'wood')}
+        ${help('?', 'Перетягуйте карту або рухайте її клавішами WASD. Зум коліщатком чи двома пальцями. Торкніться об’єкта для дій або двічі для швидкого наказу. Пробіл — пауза, 1/2/3 — темп, H — хата, B — будівництво, I/K — комора, C — ремесла, F — родина, L — літопис, Esc — закрити або відкрити збереження.', 'wood')}
       </div>
       <div class="yard-tools">
         ${button('Поміняти місцями', 'data-swap class="wood" aria-pressed="false" hidden')}
@@ -351,14 +355,29 @@ export class Hud {
       if (this.activeTip && !this.activeTip.contains(event.target as Node) && !this.tooltip.contains(event.target as Node)) this.closeTip()
     })
     document.addEventListener('keydown', event => {
+      if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey ||
+        (event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable]'))) return
       if (event.key === 'Escape') {
-        if (this.activeTip) { event.preventDefault(); this.closeTip() }
-        else if (!this.dialogOpen) this.closePanel()
-      } else if (event.code === 'Space' && !this.dialogOpen && !event.altKey && !event.ctrlKey && !event.metaKey &&
-        !(event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable]'))) {
+        // A native dialog owns cancel (including mandatory naming and story choices).
+        if (this.dialogOpen && !this.worldTarget && !this.activeTip && !event.repeat) return
         event.preventDefault()
-        if (!event.repeat) this.callbacks.speed(this.callbacks.state().speed ? 0 : this.callbacks.state().lastSpeed)
+        if (event.repeat) return
+        if (this.worldTarget) this.closePanel()
+        else if (this.activeTip) this.closeTip()
+        else if (this.target || this.menu) this.closePanel()
+        else this.toggleMenu('saves')
+        return
       }
+      if (this.dialogOpen || event.shiftKey) return
+      const menu = menuKeys[event.code], speed = speedKeys[event.code]
+      if (!menu && !speed && event.code !== 'Space' && event.code !== 'KeyH') return
+      event.preventDefault()
+      if (event.repeat) return
+      const state = this.callbacks.state()
+      if (menu) this.toggleMenu(menu)
+      else if (speed) this.callbacks.speed(speed)
+      else if (event.code === 'Space') this.callbacks.speed(state.speed ? 0 : state.lastSpeed)
+      else if (this.indoors || hasInterior(state.plots.cabin.stage)) this.callbacks.interior(!this.indoors)
     })
     window.addEventListener('resize', () => this.closeTip())
   }
@@ -700,13 +719,22 @@ export class Hud {
     this.notify('Про сватання домовлено.')
   }
 
+  importError() {
+    const message = 'Не вдалося відкрити сейв. Перевірте формат, версію гри та розмір файлу (до 8 МБ).'
+    const error = this.root.querySelector('[data-import-error]')
+    if (error && this.names.open) error.textContent = message
+    else this.notify(message)
+  }
+
   startGame(mandatory = false) {
     this.closeTip()
     this.weddingNaming = false
-    const available = saveIds.filter(id => !['Порожньо', 'Недоступне збереження'].includes(slotDescription(id)))
     const saves = mandatory ? `<details><summary>Відновити збереження</summary><div class="panel-actions">
-      ${available.map(id => button(saveTitle(id), `data-load="${id}"`)).join('')}
-      ${button('Імпорт JSON', 'data-import')}</div></details>`
+      ${saveIds.map(id => {
+        const info = slotInfo(id)
+        return info.available ? button(saveTitle(id) + ' · ' + escapeText(info.title || info.hero!), `data-load="${id}"`) : ''
+      }).join('')}
+      ${button('Імпортувати сейв (.json)', 'data-import')}</div><p role="alert" data-import-error></p></details>`
       : '<p>Після початку нової гри автозбереження буде перезаписано.</p>'
     this.names.start(mandatory, saves, this.callbacks.newGame)
   }
@@ -788,6 +816,16 @@ export class Hud {
     swap.setAttribute('aria-pressed', String(active))
     this.get('[data-reset-yard]').hidden = !active
     if (active) this.notify(selected ? `${buildings[selected].name} · торкніться іншої точки або предмета.` : 'Торкніться предмета, який хочете пересунути.')
+  }
+
+  // A periodic save must not replace a manual title while the player is typing.
+  refreshAutosave() {
+    if (this.menu !== 'saves') return
+    const info = slotInfo('auto')
+    const slot = this.get('.save-slots .slot')
+    slot.querySelector('strong')!.textContent = saveTitle('auto') + (info.hero ? ' · ' + info.hero : '')
+    slot.querySelector('small')!.textContent = info.description
+    slot.querySelector('button')!.disabled = !info.available
   }
 
   refreshPanel(force = false) {
@@ -1090,11 +1128,16 @@ export class Hud {
       }
       case 'saves':
         return heading + `<div class="save-slots">${saveIds.map(id => {
-          const description = slotDescription(id)
-          return `<div class="slot"><div><strong>${saveTitle(id)}</strong><small>${description}</small></div><div>
+          const info = slotInfo(id)
+          const label = saveTitle(id) + (info.hero ? ' · ' + escapeText(info.hero) : '')
+          const title = escapeText(info.title ?? '').replaceAll('"', '&quot;')
+          return `<div class="slot"><div><strong>${label}</strong>
+          ${id === 'auto' ? '' : `<input data-slot-name="${id}" aria-label="Назва слота ${id}" maxlength="${nameLimit}" placeholder="Назва слота" value="${title}">`}
+          <small>${escapeText(info.description)}</small></div><div>
           ${id === 'auto' ? '' : button('Записати', `data-save="${id}"`)}
-          ${button('Читати', `data-load="${id}" aria-label="Завантажити · ${saveTitle(id)}"`, description === 'Порожньо' || description === 'Недоступне збереження')}</div></div>`
-        }).join('')}</div><div class="panel-actions save-files">${button('Експорт JSON', 'data-export')}${button('Імпорт JSON', 'data-import')}${button('Нова гра', 'data-new-game')}</div>`
+          ${button('Завантажити', `data-load="${id}" aria-label="Завантажити · ${saveTitle(id)}"`, !info.available)}</div></div>`
+        }).join('')}</div><p class="subtitle">Експорт містить поточну гру. Імпорт замінить автозбереження, ручні слоти залишаться.</p>
+        <div class="panel-actions save-files">${button('Експортувати сейв (.json)', 'data-export')}${button('Імпортувати сейв (.json)', 'data-import')}${button('Нова гра', 'data-new-game')}${button('Налаштування', 'data-menu="settings"')}</div>`
     }
   }
 
@@ -1340,17 +1383,8 @@ export class Hud {
     else if (d.editName !== undefined) this.editName(d.editName === 'hero' || d.editName === 'spouse' ? d.editName : Number(d.editName))
     else if (d.familyEvent === 'spouse' || d.familyEvent === 'daughter' || d.familyEvent === 'son') this.familyEvent(d.familyEvent)
     else if ('close' in d) this.closePanel()
-    else if (d.menu) {
-      const next = d.menu as Menu
-      if (this.menu === next) this.closePanel()
-      else {
-        this.closePanel()
-        this.menu = next
-        this.refreshPanel(true)
-        this.updateSettings(state)
-        if (['chronicle', 'store', 'saves', 'family'].includes(next)) this.callbacks.sound('paper')
-      }
-    } else if (d.site) this.callbacks.target(d.site, true)
+    else if (d.menu) this.toggleMenu(d.menu as Menu)
+    else if (d.site) this.callbacks.target(d.site, true)
     else if ('toggleGate' in d) this.callbacks.toggleGate()
     else if ('toggleLoom' in d) this.callbacks.toggleLoom()
     else if ('swap' in d) this.callbacks.toggleSwap()
@@ -1363,7 +1397,7 @@ export class Hud {
     else if ('wake' in d && state.hero.queue[0]?.sleepStart) this.callbacks.cancel(0)
     else if (d.cancel !== undefined) this.callbacks.cancel(Number(d.cancel))
     else if ('queueList' in d) this.showQueue()
-    else if (d.save) this.callbacks.save(Number(d.save) as SaveId)
+    else if (d.save) this.callbacks.save(Number(d.save) as SaveId, this.get<HTMLInputElement>(`[data-slot-name="${d.save}"]`).value)
     else if (d.load) this.callbacks.load(d.load === 'auto' ? 'auto' : Number(d.load) as SaveId)
     else if ('export' in d) exportSave(this.callbacks.state())
     else if ('import' in d) this.input.click()
@@ -1373,6 +1407,17 @@ export class Hud {
     else if ('dismissWildlife' in d) this.dismissWildlife()
     else if ('dismissRotate' in d) this.get('[data-rotate]').hidden = true
     else if ('closeGuest' in d) this.closeStory()
+  }
+
+  private toggleMenu(next: Menu) {
+    const closing = this.menu === next
+    this.closePanel()
+    if (closing) return
+    this.menu = next
+    this.panel.scrollTop = 0
+    this.refreshPanel(true)
+    this.updateSettings(this.callbacks.state())
+    if (['chronicle', 'store', 'saves', 'family'].includes(next)) this.callbacks.sound('paper')
   }
 
   private showQueue() {
