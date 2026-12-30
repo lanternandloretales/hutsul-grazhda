@@ -59,22 +59,19 @@ export function outline(copies: Sprite[] | undefined, sprite: Sprite, color: num
   return copies
 }
 
-function marker(parent: Container, glow: Texture) {
+function marker(parent: Container) {
   const group = parent.addChild(new Container())
-  const fill = group.addChild(new Sprite({ texture: glow, anchor: .5, alpha: .55 }))
-  fill.setSize(44, 22)
   const ring = group.addChild(new Graphics()
     .ellipse(0, 0, 20, 10).stroke({ width: 5.6, color: 0x211b18, alpha: .58 })
     .ellipse(0, 0, 20, 10).stroke({ width: 3, color: 0xffffff }))
   const accent = group.addChild(new Graphics())
-  return { group, fill, ring, accent, radius: 0, zoom: 0 }
+  return { group, ring, accent, radius: 0, zoom: 0 }
 }
 
 export class SelectionLayer {
   readonly root = new Container({ eventMode: 'none' })
   private pool: ReturnType<typeof marker>[] = []
   private used = 0
-  constructor(private glow: Texture) {}
 
   clear() {
     for (const { group } of this.pool) group.visible = false
@@ -82,20 +79,22 @@ export class SelectionLayer {
   }
 
   mark(point: Point, radius: number, color: number, time: number, actor: boolean, zoom: number) {
-    const slot = this.pool[this.used++] ??= marker(this.root, this.glow)
-    const { group, fill, ring, accent } = slot
+    const slot = this.pool[this.used++] ??= marker(this.root)
+    const { group, ring, accent } = slot
     group.visible = true
     group.position.copyFrom(point)
     group.tint = color
     group.alpha = .9 + .1 * Math.sin(time * 4.5)
     group.scale.set(actor ? radius / 20 : 1)
-    fill.visible = ring.visible = actor
+    ring.visible = actor
     accent.visible = !actor
     if (!actor && (radius !== slot.radius || zoom !== slot.zoom)) {
       slot.radius = radius
       slot.zoom = zoom
       const span = radius * .83
       accent.clear().moveTo(-span, radius * .08).quadraticCurveTo(0, radius * .45, span, radius * .08)
+        .stroke({ width: 4 / zoom, cap: 'round', color: 0x211b18, alpha: .58 })
+        .moveTo(-span, radius * .08).quadraticCurveTo(0, radius * .45, span, radius * .08)
         .stroke({ width: 2 / zoom, cap: 'round', color: 0xffffff })
     }
   }

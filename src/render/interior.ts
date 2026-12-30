@@ -78,7 +78,7 @@ export class InteriorView {
   private warmth: Sprite
 
   constructor(private readonly library: SpriteLibrary, private readonly glow: Texture) {
-    this.markers = new SelectionLayer(glow)
+    this.markers = new SelectionLayer()
     this.root.addChild(this.markers.root).zIndex = 3
     this.glass = [windows(this.root, 0, glow), windows(this.root, 1, glow)]
     this.warmth = this.root.addChild(new Sprite({ texture: glow, anchor: .5, tint: 0xff9436, blendMode: 'add', zIndex: 500 }))

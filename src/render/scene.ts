@@ -3,10 +3,11 @@ import type { WalkingRoute } from '../core/game'
 import { colors, MovementFeedback } from './feedback'
 import { actorColor, objectColor, outline, SelectionLayer } from './selection'
 import { spray } from './downpour'
+import { renderQuality } from './particleBudget'
 import { porciniSeasonAt, seasonAt, type Season } from '../core/calendar'
 import type { GameState } from '../core/state'
 import { Storm } from '../core/storm'
-import { dayPartHours, weatherAt, type AtmospherePreview } from '../core/weather'
+import type { AtmospherePreview } from '../core/weather'
 import type { Order } from '../entities/person'
 import { boulderId, bushId, mushroomId, sitePosition, treeId } from '../systems/actions'
 import { animalViews, gateOpen, visibleAnimals } from '../systems/animals'
@@ -257,7 +258,7 @@ export class Scene {
       : project
     this.atmosphere = new Atmosphere(this.toWorld)
     this.feedback = new MovementFeedback(this.atmosphere.softLight)
-    this.markers = new SelectionLayer(this.atmosphere.softLight)
+    this.markers = new SelectionLayer()
     this.room = new InteriorView(library, this.atmosphere.softLight)
     this.grade.matrix = [
       .970, .100, .010, 0, -.04,
@@ -283,9 +284,10 @@ export class Scene {
       this.water = makeTerrain(ground, this.props)
       zoneLabels(ground)
     }
-    this.world.addChild(ground, this.eveningShadows, this.casts, this.atmosphere.back, this.markers.root, this.props, this.swapMarkers)
+    this.world.addChild(ground, this.eveningShadows, this.casts, this.atmosphere.back, this.props, this.swapMarkers)
     this.atmosphere.root.addChild(this.sprayLayer)
-    app.stage.addChild(this.world, this.atmosphere.root, this.room.root, this.feedback.root)
+    // Keep the feet rings and tap waves out of the night multiply and lightning passes.
+    app.stage.addChild(this.world, this.atmosphere.root, this.markers.root, this.room.root, this.feedback.root)
     this.add('tent', tent, 105, siteRadius('tent'))
     const hearth = this.add('fire', fire, 37 * fireScale, 28 * fireScale)
     this.atmosphere.hearth.place(hearth.root.x, hearth.root.y - 9 * this.objectScale * fireScale, this.objectScale * fireScale)
@@ -372,17 +374,28 @@ export class Scene {
       slope = await loadSlope(season)
     }
     const app = new Application()
+    const quality = () => renderQuality(window.innerWidth, window.innerHeight, window.devicePixelRatio,
+      window.matchMedia('(pointer: coarse)').matches)
     await app.init({
-      resizeTo: container, backgroundColor: 0x273c32,
+      resizeTo: container, backgroundColor: 0x273c32, autoStart: false,
       // The painted map and sprite assets already use filtered textures.
       antialias: !slope,
-      resolution: Math.min(window.devicePixelRatio || 1, 2), autoDensity: true,
+      resolution: quality().resolution, autoDensity: true,
       preference: 'webgl', preferWebGLVersion: 2, powerPreference: 'low-power',
     })
     const gl = (app.renderer as WebGLRenderer).gl
     const textureLimit = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number
     if (slope) checkSlopeSize(slope, textureLimit)
-    return new Scene(app, container, onTarget, onMove, library, season, slope, textureLimit)
+    const scene = new Scene(app, container, onTarget, onMove, library, season, slope, textureLimit)
+    const updateQuality = () => {
+      const { resolution, particles, maxFPS } = quality()
+      if (app.renderer.resolution !== resolution) app.renderer.resize(container.clientWidth, container.clientHeight, resolution)
+      app.ticker.maxFPS = maxFPS
+      scene.atmosphere.budget.limit = particles
+    }
+    updateQuality()
+    window.addEventListener('resize', updateQuality)
+    return scene
   }
 
   reset(state: GameState) {
@@ -414,7 +427,7 @@ export class Scene {
     this.camera.indoors = indoors
     this.indoors = indoors
     this.room.root.visible = indoors
-    this.world.visible = this.atmosphere.root.visible = !indoors
+    this.world.visible = this.atmosphere.root.visible = this.markers.root.visible = !indoors
   }
 
   focusObject(id: string) {
@@ -456,12 +469,14 @@ export class Scene {
       this.room.render(state, screen.width, screen.height, target, eventOpen, speed ? dt : 0, moving || !!route, people, this.storm,
         this.time, this.hovered, selected, route?.target, conversation)
       this.feedback.update(dt, this.time, this.room.root, this.room.feet ?? state.room.position, route)
-      return
+      return people
     }
     const { center, scale } = this.camera
     this.atmosphere.budget.sample(dt)
     this.world.scale.set(scale)
     this.world.position.set(screen.width / 2 - center.x * scale, screen.height / 2 - center.y * scale)
+    this.markers.root.position.copyFrom(this.world.position)
+    this.markers.root.scale.set(scale)
     this.slopeWater?.update(this.time, this.season, this.storm.rain)
     if (this.water) this.water.alpha = .72 + Math.sin(this.time * 1.25) * .22
     this.markers.clear()
@@ -536,7 +551,8 @@ export class Scene {
       }
     }
     this.feedback.update(dt, this.time, this.world, this.hero.root, route, this.toWorld)
-    this.effects(state, preview)
+    this.effects(state, people)
+    return people
   }
 
   private faceCamp(view: ObjectView) {
@@ -561,7 +577,7 @@ export class Scene {
     this.nodes.get('tent')!.root.visible = state.camp !== 'packed'
     if (state.camp !== 'packed') this.drawSprite('tent', camps[state.camp].sprite, natureTint, true)
     this.nodes.get('fire')!.root.visible = !state.fireRemoved
-    if (!state.fireRemoved) this.drawSprite('fire', 'campfire', state.fireHours ? undefined : 0x777883, true)
+    if (!state.fireRemoved) this.drawSprite('fire', 'campfire', campfireLit(state) ? undefined : 0x777883, true)
     for (const [index, stage] of state.trees.entries()) {
       const node = this.nodes.get(treeId(index))!
       node.root.visible = stage !== 'cleared'
@@ -816,9 +832,8 @@ export class Scene {
     return { toward, lean: strike * .06, push: Math.max(0, strike) * 3.6 }
   }
 
-  private effects(state: GameState, preview: AtmospherePreview) {
+  private effects(state: GameState, { weather, hour: hours }: Presence) {
     const { width, height } = this.app.screen
-    const weather = preview.weather ?? weatherAt(state.hours, this.season)
     const storm = this.storm
     this.grade.enabled = storm.peak > 0
     this.grade.alpha = storm.peak
@@ -827,7 +842,6 @@ export class Scene {
     this.sprayLayer.scale.set(this.camera.scale)
     const density = this.atmosphere.budget.count(6)
     for (const node of this.stormNodes) node.stormEffects(storm, sourceX, density)
-    const hours = preview.time ? dayPartHours[preview.time] : state.hours % 24
     this.eveningShadows.clear()
     const evening = Math.max(0, 1 - Math.abs(hours - 18.8) / 2.4) * (weather === 'clear' ? 1 : .3)
     if (evening > .02) {
@@ -846,7 +860,8 @@ export class Scene {
     }
     this.flames.clear()
     const time = this.time
-    if (campfireLit(state)) {
+    const burning = campfireLit(state)
+    if (burning) {
       flame(this.flames, time)
       const count = this.atmosphere.budget.count(sparks.length)
       for (let index = 0; index < count; index++) {
@@ -869,7 +884,7 @@ export class Scene {
       }
       if (state.stoveHours > 0 || this.season === 'Зима') cabin.placeLight(lamps.chimney, fixtures.chimney)
     }
-    lamps.hearth.strength = Number(campfireLit(state))
+    lamps.hearth.strength = Number(burning)
     for (let i = 0; i < stations.length; i++) {
       const id = stations[i]
       const node = this.nodes.get(id)!

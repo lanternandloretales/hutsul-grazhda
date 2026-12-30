@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Ambience, streamLevel } from '../src/core/ambience'
 import { Storm } from '../src/core/storm'
 import { GameAudio } from '../src/core/audio'
+import { pageClock } from '../src/core/pageClock'
 import { dateHours } from '../src/core/calendar'
 import { createLoop } from '../src/core/game'
 import { decode, load, save } from '../src/core/saves'
@@ -122,6 +123,48 @@ class TestContext {
 const frame = { indoors: false, weather: 'rain', hour: 7, season: 'Літо', camera: home, walking: true, quiet: false } as const
 
 describe('Web Audio and game state', () => {
+  it('pauses on blur or pagehide and drops the first elapsed interval after a full return', () => {
+    let focused = true
+    const page = Object.assign(new EventTarget(), { hidden: false, hasFocus: () => focused })
+    const win = new EventTarget()
+    vi.stubGlobal('document', page)
+    vi.stubGlobal('window', win)
+    vi.stubGlobal('AudioContext', TestContext)
+    const audio = new GameAudio()
+    audio.setMix(newGame().settings)
+    audio.unlock()
+    const ctx = TestContext.last
+    const suspend = vi.spyOn(ctx, 'suspend')
+    const resume = vi.spyOn(ctx, 'resume')
+    const clock = pageClock(paused => audio.visibility(paused))
+    expect(clock.elapsed(9000)).toBe(0)
+    expect(clock.elapsed(16)).toBe(.016)
+    focused = false
+    win.dispatchEvent(new Event('blur'))
+    expect(ctx.state).toBe('suspended')
+    expect(clock.elapsed(500)).toBe(0)
+    page.hidden = true
+    page.dispatchEvent(new Event('visibilitychange'))
+    focused = true
+    win.dispatchEvent(new Event('focus'))
+    audio.unlock()
+    expect(resume).not.toHaveBeenCalled()
+    page.hidden = false
+    page.dispatchEvent(new Event('visibilitychange'))
+    expect(ctx.state).toBe('running')
+    expect(suspend).toHaveBeenCalledTimes(1)
+    expect(resume).toHaveBeenCalledTimes(1)
+    expect(clock.elapsed(120000)).toBe(0)
+    expect(clock.elapsed(17)).toBe(.017)
+    win.dispatchEvent(new Event('pagehide'))
+    win.dispatchEvent(new Event('focus'))
+    expect(ctx.state).toBe('suspended')
+    win.dispatchEvent(new Event('pageshow'))
+    expect(ctx.state).toBe('running')
+    expect(clock.elapsed(60000)).toBe(0)
+    expect(clock.elapsed(500)).toBe(.25)
+  })
+
   it.each([
     [false, false, 2.2, 4.2],
     [true, false, .6, 1.5],

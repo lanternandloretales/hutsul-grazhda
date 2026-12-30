@@ -16,6 +16,6 @@ export function presence(state: GameState, preview: AtmospherePreview = {}, seas
   const inside = (hand: Hand) => rest || (hand.job ? isInteriorTarget(hand.job.target) : isFestive(state))
   const spouse = state.family.spouse && !away(state,'spouse') ? inside(state.dynasty.spouse) ? 'room' : 'yard' : undefined
   const elderInside = elderLodges(state) && !state.elder.visit && (rest || isFestive(state))
-  return { hour, season, storm, sheltered, inside, spouse, elderInside }
+  return { hour, season, weather, storm, sheltered, inside, spouse, elderInside }
 }
 export type Presence = ReturnType<typeof presence>

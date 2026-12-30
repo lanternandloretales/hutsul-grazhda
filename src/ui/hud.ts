@@ -167,6 +167,7 @@ function inventory(state: GameState, keys: readonly Good[]) {
 
 export interface HudCallbacks {
   state: () => GameState
+  paused: () => boolean
   visualSeason: () => Season
   moving: () => boolean
   speed: (speed: Speed) => void
@@ -252,12 +253,12 @@ export class Hud {
         <div class="holdings">
           ${help(art('item_florins', 'holding-icon') + '<span data-money></span>', '1 ринський дорівнює 60 крейцарам. Дрібний обмін у грі враховує чверті крейцара.', 'holding money')}
           ${help('<span aria-hidden="true">✦</span><span class="stat-label">Честь</span><strong data-honor></strong>', 'Честь у горах. Відповіді в розмові з гостем змінюють вашу репутацію.', 'holding')}
-          ${help(art('item_logs', 'holding-icon') + '<span class="stat-label">Колоди</span><strong data-logs></strong>', 'Колоди для будівництва й коління дров.', 'holding timber')}
-          ${help(art('item_firewood', 'holding-icon') + '<span class="stat-label">Дрова</span><strong data-fuel></strong>', 'Дрова для вогнища й печі.', 'holding timber')}
+          ${help(art(itemArt.logs, 'holding-icon') + `<span class="stat-label">${goods.logs}</span><strong data-logs></strong>`, 'Колоди для будівництва й коління дров.', 'holding timber')}
+          ${help(art(itemArt.wood, 'holding-icon') + `<span class="stat-label">${goods.wood}</span><strong data-fuel></strong>`, 'Дрова для вогнища й печі.', 'holding timber')}
           ${(['stone','nails','rope','hardwood','water'] as const).map(key => help(
             (icon(key) ? art(icon(key)!, 'holding-icon') : '▥') + '<strong data-stock="' + key + '"></strong>', goods[key], 'holding ' + key)).join('')}
           ${button('<span aria-hidden="true">♨</span><strong data-food></strong>⌄', 'class="holding dishes" data-meals title="Готова їжа" aria-label="Готова їжа"')}
-          ${help(art('item_herbs', 'holding-icon') + '<strong data-stock="herbs"></strong>', goods.herbs, 'holding')}
+          ${help(art(itemArt.herbs, 'holding-icon') + '<strong data-stock="herbs"></strong>', goods.herbs, 'holding')}
         </div>
       </header>
       <div class="field" data-field></div>
@@ -392,7 +393,7 @@ export class Hud {
   get dialogOpen() { return this.guest.open || this.names.open }
   get effectiveSpeed(): Speed {
     const state = this.callbacks.state()
-    return document.hidden || this.dialogOpen || state.wildlifeEncounter ? 0 : state.speed
+    return this.callbacks.paused() || this.dialogOpen || state.wildlifeEncounter ? 0 : state.speed
   }
 
   private updateSpeed() {
@@ -432,8 +433,9 @@ export class Hud {
     this.set('[data-honor]', String(state.honor))
     this.set('[data-logs]', String(state.stock.logs))
     const fuelTip = this.get('[data-fuel]').closest('button')!
-    fuelTip.dataset.tip = 'Дрова · запас тепла з паливом ' + Math.floor(heatingHours(state)) + ' год. ' +
+    fuelTip.dataset.tip = goods.wood + ' · запас тепла з паливом ' + Math.floor(heatingHours(state)) + ' год. ' +
       (hasInterior(state.plots.cabin.stage) ? 'Піч' : 'Вогнище') + ' · без витрат на інші роботи.'
+    fuelTip.setAttribute('aria-label', fuelTip.dataset.tip)
     if (this.activeTip === fuelTip) this.tooltip.textContent = fuelTip.dataset.tip
     this.set('[data-fuel]', String(state.stock.wood))
     for (const key of ['stone','nails','rope','hardwood','water','herbs'] as const)
@@ -1308,11 +1310,14 @@ export class Hud {
       if (this.target === 'meals') this.closePanel()
       else this.openTarget('meals')
     }
-    else if (d.meal) this.callbacks.order('bag', 'eat', d.meal as Meal)
+    else if (d.meal) {
+      const meal = edibleGoods.find(key => key === d.meal)
+      if (meal) this.callbacks.order('bag', 'eat', meal)
+    }
     else if ('mute' in d) this.callbacks.settings({ muted: !state.settings.muted })
     else if ('goalToggle' in d) this.callbacks.settings({ goalCollapsed: !state.settings.goalCollapsed })
     else if (d.light) {
-      this.atmospherePreview.time = d.light === 'auto' ? undefined : d.light as keyof typeof dayParts
+      this.atmospherePreview.time = Object.hasOwn(dayParts, d.light) ? d.light as keyof typeof dayParts : undefined
       this.updated(state)
     }
     else if ('openHousehold' in d) {

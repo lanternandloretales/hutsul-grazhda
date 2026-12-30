@@ -3,6 +3,8 @@ import { Container, Graphics, Texture } from 'pixi.js'
 import { createLoop, order } from '../src/core/game'
 import { decode } from '../src/core/saves'
 import { newGame } from '../src/core/state'
+import type { AtmospherePreview } from '../src/core/weather'
+import { renderQuality } from '../src/render/particleBudget'
 import { Scene } from '../src/render/scene'
 import { colors } from '../src/render/feedback'
 import { actorColor, objectColor } from '../src/render/selection'
@@ -31,8 +33,8 @@ function fixture() {
   const move = (point: Point) => scene.camera.indoors ? loop.moveInside(state, point) : loop.move(state, point, false)
   const image = Object.assign(new Texture({ source: Texture.WHITE.source }), { bounds: { minX: 0, minY: 0, maxX: 1, maxY: 1 } })
   const scene = Reflect.construct(Scene, [app, { append() {} }, vi.fn(), move, { get: () => image }, 'Весна'])
-  const frame = (dt = .016, target?: string, selected = false) =>
-    scene.render(state, dt, selected, target, false, loop.moving, { weather: 'clear' }, 1, loop.routeFor(state, scene.camera.indoors))
+  const frame = (dt = .016, target?: string, selected = false, preview: AtmospherePreview = { weather: 'clear' }) =>
+    scene.render(state, dt, selected, target, false, loop.moving, preview, 1, loop.routeFor(state, scene.camera.indoors))
   return { scene, state, loop, frame }
 }
 
@@ -54,6 +56,73 @@ it('has zero local light at night even with legacy fuel, walking or selected', (
   expect(visible(lamps.rays)).toHaveLength(0)
   expect(lamps.fireCore.visible).toBe(false)
   expect(state.stock.wood).toBe(wood)
+})
+
+it('keeps the hero unlit through storm flashes and day changes, even while selected', () => {
+  const { scene, state, frame } = fixture()
+  const lamps = scene.atmosphere
+  for (const time of ['night', 'morning', 'day', 'evening', 'night'] as const) {
+    const sky = frame(.045, undefined, true, { time, weather: 'storm' })
+    expect(sky.weather).toBe('storm')
+    expect(visible(lamps.rays)).toHaveLength(0)
+    expect(lamps.fireCore.visible).toBe(false)
+    const [ring] = visible(scene.markers.root)
+    expect(ring.tint).toBe(colors.family)
+    expect(visible(ring)).toHaveLength(1)
+  }
+  state.fireHours = 2
+  frame(0, undefined, false, { time: 'night', weather: 'storm' })
+  expect(visible(lamps.rays)).toEqual([lamps.fireWash])
+  expect(lamps.fireWash.x).toBeCloseTo(project(fire).x)
+  expect(lamps.fireWash.width / (215 * lamps.hearth.scale)).toBeCloseTo(2.4, 1)
+  state.fireHours = 0
+  frame(.016, undefined, false, { time: 'night', weather: 'storm' })
+  expect(visible(lamps.rays)).toHaveLength(0)
+  expect(lamps.fireCore.visible).toBe(false)
+  expect(visible(scene.markers.root)).toHaveLength(0)
+})
+
+it('draws selection and taps above wet reflections and lightning in map coordinates', () => {
+  const { scene, state, frame } = fixture()
+  state.plots.cabin.stage = 'roof'
+  const storm = { time: 'night', weather: 'storm' } as const
+  frame(.01, 'cabin', true, storm)
+  scene.feedback.tap(scene.hero.root, 'walk')
+  frame(.045, 'cabin', true, storm)
+  const { atmosphere, markers, feedback, world, app } = scene
+  expect(scene.storm.flash).toBe(1)
+  expect(atmosphere.lightning.root.visible).toBe(true)
+  expect(atmosphere.reflections[0].visible).toBe(true)
+  expect(visible(markers.root).map(m => m.tint)).toEqual([colors.work, colors.family])
+  expect(feedback.drops[0].waves[0].tint).toBe(colors.walk)
+  for (const layer of [markers.root, feedback.root]) {
+    expect(app.stage.getChildIndex(layer)).toBeGreaterThan(app.stage.getChildIndex(atmosphere.root))
+    expect(layer.toGlobal(scene.hero.root)).toEqual(world.toGlobal(scene.hero.root))
+  }
+  frame()
+  expect(atmosphere.reflections[0].visible || atmosphere.lightning.root.visible).toBe(false)
+  scene.interior(true)
+  expect(markers.root.visible).toBe(false)
+})
+
+it('caps high-DPR mobile particles even after frame rate recovery and rotation', () => {
+  const { scene, frame } = fixture()
+  const mobile = renderQuality(390, 844, 3, true)
+  expect(mobile).toEqual({ resolution: 1.5, particles: .6, maxFPS: 60 })
+  expect(renderQuality(844, 390, 3, false)).toEqual(mobile)
+  expect(renderQuality(1024, 768, 2, true)).toEqual(mobile)
+  expect(renderQuality(390, 844, 1, true).resolution).toBe(1)
+  expect(renderQuality(1440, 900, 3, false)).toEqual({ resolution: 2, particles: 1, maxFPS: 0 })
+  const { budget, downpour } = scene.atmosphere
+  budget.limit = mobile.particles
+  scene.app.screen = { width: 844, height: 390 }
+  for (const [fps, count] of [[40, 30], [20, 0], [60, 60]]) {
+    for (let i = 0; i < fps * 2; i++) budget.sample(1 / fps)
+    expect(budget.count(100)).toBe(count)
+    frame(.016, undefined, false, { weather: 'storm' })
+    expect(visible(downpour.rain).length).toBeGreaterThan(0)
+    expect(visible(downpour.rain).length).toBeLessThanOrEqual(75)
+  }
 })
 
 it('lights a 2.4× camp clearing with a golden core, then extinguishes both zones', () => {

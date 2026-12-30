@@ -1,5 +1,15 @@
+export function renderQuality(width: number, height: number, dpr: number, coarse: boolean) {
+  const mobile = coarse || Math.min(width, height) <= 550
+  return {
+    resolution: Math.min(dpr || 1, mobile ? 1.5 : 2),
+    particles: mobile && dpr >= 1.5 ? .6 : 1,
+    maxFPS: mobile ? 60 : 0,
+  }
+}
+
 // Average over a second so one slow texture upload doesn't cause visible flicker.
 export class ParticleBudget {
+  limit = 1
   private seconds = 0
   private frames = 0
   private density = 1
@@ -17,5 +27,5 @@ export class ParticleBudget {
     this.seconds = this.frames = 0
   }
 
-  count(max: number) { return Math.ceil(max * this.density) }
+  count(max: number) { return Math.ceil(max * this.limit * this.density) }
 }

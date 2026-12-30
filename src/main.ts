@@ -2,9 +2,9 @@ import './style.css'
 import { GameAudio } from './core/audio'
 import { seasonAt } from './core/calendar'
 import { cancelOrder, createLoop, order, setSpeed } from './core/game'
+import { pageClock } from './core/pageClock'
 import { importSave, load, migrateAutosave, save, saveTitle } from './core/saves'
 import { newGame, type GameState } from './core/state'
-import { dayPartHours, weatherAt } from './core/weather'
 import { Scene } from './render/scene'
 import { pairedSprites, SpriteLibrary } from './render/sprites'
 import type { Good, Meal } from './entities/inventory'
@@ -52,7 +52,6 @@ async function start(root: HTMLElement) {
   let storageWarning = false
   let uiTime = 0
   let session = 0
-  let skipElapsed = true
   let scene: Scene | undefined
   const library = new SpriteLibrary()
   const campReady = Promise.all([
@@ -61,12 +60,18 @@ async function start(root: HTMLElement) {
   ])
   const audio = new GameAudio()
   audio.setMix(state.settings)
-  audio.visibility(document.hidden)
+  const clock = pageClock(paused => {
+    audio.visibility(paused)
+    if (paused) {
+      scene?.app.stop()
+      scene?.camera.cancelGesture()
+      lastTap = undefined
+    } else scene?.app.start()
+    hud.updated(state)
+  })
+  audio.visibility(clock.paused)
   for (const event of ['pointerdown', 'pointerup', 'touchend', 'keydown'])
     root.addEventListener(event, () => audio.unlock(), { passive: true, capture: true })
-  window.addEventListener('pagehide', () => audio.visibility(true))
-  window.addEventListener('pageshow', () => audio.visibility(document.hidden))
-  document.addEventListener('visibilitychange', () => audio.visibility(document.hidden))
   const loop = createLoop(message => hud.notify(message), action => {
     if (action === 'chop' || action === 'chopGrove') audio.play('fall')
   }, () => {
@@ -114,7 +119,7 @@ async function start(root: HTMLElement) {
     state = next
     hasGame = true
     uiTime = 0
-    skipElapsed = true
+    clock.reset()
     loop.reset()
     hud.resetSession()
     scene?.reset(state)
@@ -275,6 +280,7 @@ async function start(root: HTMLElement) {
 
   const hud = new Hud(root, {
     state: () => state,
+    paused: () => clock.paused,
     visualSeason: () => scene?.season ?? seasonAt(state.hours),
     moving: () => loop.moving,
     speed: value => { setSpeed(state, value); changed() },
@@ -447,8 +453,8 @@ async function start(root: HTMLElement) {
   view.interior(indoors)
   view.yardSwap(swapping, selectedProp)
   view.app.ticker.add(ticker => {
-    const elapsed = skipElapsed || document.hidden ? 0 : Math.min(ticker.elapsedMS / 1000, .25)
-    skipElapsed = false
+    if (clock.paused) return
+    const elapsed = clock.elapsed(ticker.elapsedMS)
     const generation = state.dynasty.generation
     const speedBefore = state.speed
     if (hasGame && hud.effectiveSpeed) loop.advance(state, elapsed, indoors)
@@ -461,18 +467,17 @@ async function start(root: HTMLElement) {
       audio.play('feast')
       autosave()
     }
-    if (hasGame && !document.hidden && !hud.dialogOpen) {
+    if (hasGame && !hud.dialogOpen) {
       if (hud.showWildlifeEncounter()) autosave()
       else if (state.elder.visit === 'intro') hud.showElder()
     }
-    view.render(state, elapsed, hud.selected, hud.target, hud.eventOpen, loop.moving, hud.atmospherePreview, hud.effectiveSpeed, loop.routeFor(state, indoors), hud.conversation)
+    const { weather, hour } = view.render(state, elapsed, hud.selected, hud.target, hud.eventOpen, loop.moving,
+      hud.atmospherePreview, hud.effectiveSpeed, loop.routeFor(state, indoors), hud.conversation)
     hud.positionOverlay(view, state)
-    const preview = hud.atmospherePreview
     const activity = loop.activity
     if (hasGame) audio.update(state, {
       indoors, storm: view.storm, season: view.season, camera: view.camera.mapCenter,
-      weather: preview.weather ?? weatherAt(state.hours, view.season),
-      hour: preview.time ? dayPartHours[preview.time] : state.hours % 24,
+      weather, hour,
       walking: activity.walking, working: activity.working, quiet: !hud.effectiveSpeed,
     })
     uiTime += elapsed
@@ -481,15 +486,15 @@ async function start(root: HTMLElement) {
       hud.updated(state)
     }
   })
+  if (!clock.paused) view.app.start()
   window.setInterval(() => {
+    if (clock.paused) return
     autosave()
     hud.refreshAutosave()
   }, 15_000)
   window.addEventListener('pagehide', autosave)
   document.addEventListener('visibilitychange', () => {
-    skipElapsed = true
-    hud.updated(state)
-    if (document.visibilityState === 'hidden') autosave()
+    if (document.hidden) autosave()
   })
 }
 
