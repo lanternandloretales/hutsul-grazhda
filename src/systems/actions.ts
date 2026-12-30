@@ -1,6 +1,6 @@
 import type { GameState } from '../core/state'
 import { porciniSeasonAt, seasonAt } from '../core/calendar'
-import { weatherAt } from '../core/weather'
+import { peakStorm, stormProgress, weatherAt } from '../core/weather'
 import { kitchenTier } from '../entities/mastery'
 import { nutrition, edibleGoods, goods, has, tableFoods, type Meal, type Good, type Supplies } from '../entities/inventory'
 import { boulders, buildingSites, bushes, distance, fire, groveIndices, home, isYardProp, mushrooms, orchard, plots, tent, trees, guestPlace, yardPropSlots, type BuildingId, type Point } from '../world/map'
@@ -97,7 +97,7 @@ export function harvestYield(state: GameState, id: string, action: ActionKey): S
     case 'forage': return { berries: 3 + bonus, herbs: 1 + bonus }
     case 'pickMushrooms': return { mushrooms: 3 + bonus }
     case 'pickApples': return { apples: 5 }
-    case 'harvest': return { potato: 9, seed: 2, vegetables: 2 }
+    case 'harvest': return { potato: 9, seed: 2, vegetables: state.gardenWatered ? 3 : 2 }
     case 'gatherBrush': return { wood: 4 }
     case 'gatherHay': return { hay: Math.min(hayCapacity - state.stock.hay, 12 + steppe) }
     case 'gatherStone': return { stone: 2 }
@@ -304,10 +304,11 @@ export function blocked(state: GameState, id: string, key: ActionKey, meal?: Mea
     if (id === 'table' && !state.tableSet) return 'Спершу накрийте стіл.'
     if (!food(state, id)) return 'Немає готової їжі. Зваріть кулешу з борошна й води або зберіть афини.'
   }
+  if (id === 'fire' && (key === 'fuel' || key === 'warm') && peakStorm(stormProgress(state.hours))) return 'Злива загасить багаття. Перечекайте під дахом.'
   if ((key === 'fuel' || key === 'lightStove') && !fuel(state)) return 'Бракує дров. Зрубайте дерево або розколіть колоду.'
   if (id === 'fire' && (key === 'cookKulesha' || key === 'cookBanosh' || key in cookedMeals) && state.fireHours <= 0) return 'Спершу розпаліть вогнище.'
   if (['bake', 'cookKulesha', 'cookBanosh'].includes(key) && id === 'stove' && state.stoveHours <= 0) return 'Спершу розпаліть піч.'
-  if (key === 'drawWater' && id === 'barrel' && weatherAt(state.hours) !== 'rain') return 'Дощівку можна зібрати під час дощу.'
+  if (key === 'drawWater' && id === 'barrel' && state.barrelWater < 2 && weatherAt(state.hours) !== 'rain') return 'У діжці ще бракує дощівки.'
   if (key === 'milkAnimals' || key === 'collectEggs' || key === 'collectHoney' || key === 'shearSheep') {
     if (state.survival.unfed && (key === 'milkAnimals' || key === 'shearSheep')) return 'Худоба голодна. Дайте сіно.'
     const readyAt = state.produceReadyAt[key] ?? 0

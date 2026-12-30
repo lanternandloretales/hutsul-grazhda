@@ -1,3 +1,4 @@
+import { weatherAt } from '../core/weather'
 import { seasonAt } from '../core/calendar'
 import type { GameState } from '../core/state'
 import type { SpriteKey } from '../render/assetPaths'
@@ -67,6 +68,7 @@ interface Animal {
   center: Point
   size: number
   roam: Point
+  shelter?: BuildingId
 }
 
 const pack = (adult: Animal, young: SpriteKey): Animal[] => [
@@ -78,7 +80,7 @@ const domesticFlocks = livestockActions.filter(action => action !== 'adoptCat').
   const base = buildingSites[offer.site]
   const size = offer.site === 'coop' ? 25 : offer.site === 'kennel' ? 34 : offer.level === 3 ? 48 : 36
   const adult = {
-    sprite: offer.sprite, size, center: { x: base.x + offer.offset.x, y: base.y + offer.offset.y },
+    sprite: offer.sprite, size, shelter: offer.site, center: { x: base.x + offer.offset.x, y: base.y + offer.offset.y },
     roam: offer.site === 'kennel' ? { x: .65, y: .45 } : { x: .4, y: .35 },
   }
   return { action, animals: offer.young ? pack(adult, offer.young) : [adult] }
@@ -90,9 +92,9 @@ const catViews = {
   cat_ward: { sprite: 'cat_ward', center: { x: home.x + 2.3, y: home.y + 1.2 }, size: 21, roam: { x: .1, y: .1 } },
 } satisfies Record<string, Animal>
 
-export function catActivity(state: GameState, hour = state.hours % 24, winter = seasonAt(state.hours) === 'Зима') {
+export function catActivity(state: GameState, hour = state.hours % 24, winter = seasonAt(state.hours) === 'Зима', storm = weatherAt(state.hours) === 'storm') {
   if (state.livestock.adoptCat === undefined) return undefined
-  if (isNight(hour) || winter) {
+  if (isNight(hour) || winter || storm) {
     return ['roof','fortress'].includes(state.plots.cabin.stage) ? 'cat_sleep' : 'cat_ward'
   }
   if (hour >= 16) return 'cat_hunt'
@@ -102,12 +104,12 @@ export function catActivity(state: GameState, hour = state.hours % 24, winter = 
 
 export const animalViews: Animal[] = [...domesticFlocks.flatMap(flock => flock.animals), ...Object.values(catViews)]
 
-export function visibleAnimals(state: GameState, hour = state.hours % 24, winter = seasonAt(state.hours) === 'Зима') {
+export function visibleAnimals(state: GameState, hour = state.hours % 24, winter = seasonAt(state.hours) === 'Зима', storm = weatherAt(state.hours) === 'storm') {
   const sheltered = isNight(hour) || winter
   const visible: Animal[] = []
   for (const { action, animals } of domesticFlocks) {
     const acquired = state.livestock[action]
-    if (acquired === undefined || sheltered && action !== 'buyDog') continue
+    if (acquired === undefined || (action === 'buyDog' ? storm : sheltered)) continue
     visible.push(animals[0])
     if (!animals[1]) continue
     const rooster = state.livestock.buyRooster
@@ -116,7 +118,7 @@ export function visibleAnimals(state: GameState, hour = state.hours % 24, winter
     const age = (state.hours - pairedAt) % (14 * 24)
     if (action === 'buyDog' ? state.hours - acquired < 5 * 24 : age >= 48 && age < 7 * 24) visible.push(animals[1])
   }
-  const cat = catActivity(state, hour, winter)
+  const cat = catActivity(state, hour, winter, storm)
   if (cat && cat !== 'cat_sleep') visible.push(catViews[cat])
   return visible
 }

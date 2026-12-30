@@ -69,6 +69,9 @@ async function start(root: HTMLElement) {
   document.addEventListener('visibilitychange', () => audio.visibility(document.hidden))
   const loop = createLoop(message => hud.notify(message), action => {
     if (action === 'chop' || action === 'chopGrove') audio.play('fall')
+  }, () => {
+    if (scene) scene.storm.steam = 1.35
+    audio.quench()
   })
   let indoors = false
   let swapping = false
@@ -469,7 +472,7 @@ async function start(root: HTMLElement) {
     const preview = hud.atmospherePreview
     const activity = loop.activity
     if (hasGame) audio.update(state, {
-      indoors, season: view.season, camera: view.camera.mapCenter,
+      indoors, storm: view.storm, season: view.season, camera: view.camera.mapCenter,
       weather: preview.weather ?? weatherAt(state.hours, view.season),
       hour: preview.time ? dayPartHours[preview.time] : state.hours % 24,
       walking: activity.walking, working: activity.working, quiet: !hud.effectiveSpeed,

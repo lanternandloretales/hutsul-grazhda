@@ -4,13 +4,34 @@ import type { Season } from './calendar'
 import type { GameState } from './state'
 import { random, smooth, Synth } from './synth'
 import type { Weather } from './weather'
+import type { Storm } from './storm'
 
 export function streamLevel(camera: Point, winter: boolean) {
   const bank = riverX(camera.y)
   return (winter ? .066 : .29) / (1 + Math.max(0, bank - camera.x) * .092)
 }
 
-type Cue = 'drop' | 'thunder' | 'stream' | 'fire' | 'cat' | 'birds' | 'cricket' | 'bell' | 'bark'
+type Cue = 'drop' | 'roof' | 'stream' | 'fire' | 'cat' | 'birds' | 'cricket' | 'bell' | 'bark'
+
+const rolls = [78, 54, 103, 65, 47]
+
+// Queue the entire roll on the audio clock. The live walls bus also filters
+// already scheduled voices if the player steps through the door during a delay.
+export function queueThunder(s: Synth, storm: Storm, indoors: boolean) {
+  const delay = indoors ? random(1, 3) : storm.close ? random(.6, 1.5) : random(2.2, 4.2)
+  const pan = storm.origin * 2 - 1
+  if (storm.close && !indoors) {
+    s.burst(s.outside, 1260, .19, .96, { attack: .002, delay, pan })
+    s.burst(s.outside, 275, .68, .92, { attack: .009, delay: delay + .024, pan })
+  }
+  const volume = storm.remote ? .21 : storm.close ? .85 : .54
+  for (let i = 0; i < rolls.length; i++) {
+    s.burst(s.outside, rolls[i], 4.2 + i * .23, volume / (1 + i * .38), {
+      q: 1.55, attack: storm.close && !indoors ? .065 : .39, hold: .21,
+      delay: delay + i * .47, pan: pan * (1 - i * .42),
+    })
+  }
+}
 
 export class Ambience {
   private s: Synth
@@ -45,38 +66,40 @@ export class Ambience {
     return true
   }
 
-  update(state: GameState, indoors: boolean, weather: Weather, hour: number, season: Season, camera: Point) {
+  update(state: GameState, indoors: boolean, weather: Weather, hour: number, season: Season, camera: Point, storm?: Storm) {
     const s = this.s
     const now = s.ctx.currentTime
     const winter = season === 'Зима'
     const summer = season === 'Літо'
     const dawn = hour >= 5 && hour < 9
     const squall = weather === 'wind' || weather === 'snow'
-    const rain = weather === 'rain' ? .66 + .23 * Math.sin(now * .19) + .1 * Math.sin(now * .49) : 0
-    const water = streamLevel(camera, winter)
+    const stormRain = storm ? storm.rain * (.76 + storm.gust * .45) : 0
+    const rain = weather === 'rain' ? .66 + .23 * Math.sin(now * .19) + .1 * Math.sin(now * .49) : stormRain
+    const water = streamLevel(camera, winter) * (1 + stormRain * .65)
     if (now >= this.nextMix) {
       this.nextMix = now + .22
       const gust = .67 + .23 * Math.sin(now * .73) + .1 * Math.sin(now * .31)
-      smooth(this.wind.level, (squall ? .23 : winter ? .014 : season === 'Осінь' ? .145 : .065) * gust, now, .5)
-      smooth(this.wind.frequency, (season === 'Осінь' ? 480 : 145) + (squall ? 325 : 135) * gust, now, .36)
+      const wind = storm?.wind ?? 0
+      const calm = 1 - .85 * (storm?.haze ?? 0)
+      smooth(this.wind.level, (squall ? .23 : winter ? .014 : season === 'Осінь' ? .145 : .065) * gust * calm + wind * .31, now, .38)
+      smooth(this.wind.frequency, (season === 'Осінь' ? 480 : 145) + (squall ? 325 : 135) * gust + wind * 190, now, .36)
       smooth(this.stream.level, water, now, .42)
       smooth(this.stream.frequency, winter ? 270 : 690 + 175 * Math.sin(now * 2.2) + random(-70, 70), now)
-      smooth(this.rain.level, rain * .35, now, .4)
+      smooth(this.rain.level, rain * .35 + stormRain * .14, now, .4)
       smooth(this.rain.frequency, 590 + rain * 300, now, .35)
     }
     if (!state.settings.ambienceVolume) return
-    if (rain && this.due('drop', .042 / rain, .17 / rain)) {
+    if (storm?.strike) queueThunder(s, storm, indoors)
+    if (rain > .08 && this.due('drop', .042 / rain, .17 / rain)) {
       const pan = random(-.78, .78)
       const hz = Math.random() < .4 ? random(365, 625) : random(840, 1520)
       s.burst(s.outside, hz, .093, random(.085, .19), { q: 2, pan })
       s.tone(s.outside, hz, random(.045, .105), random(.006, .017), { pan, end: hz * .78, attack: .003 })
     }
-    if (summer && rain > .81 && this.due('thunder', 38, 85)) {
-      for (const [i, hz] of [78, 54, 103, 65].entries()) {
-        s.burst(s.outside, hz, 4.7, .37 / (1 + i * .35), {
-          q: 1.65, attack: .64, hold: .34, delay: i * .52, pan: -.48 + i * .24,
-        })
-      }
+    if (indoors && stormRain > .05 && this.due('roof', .046, .15)) {
+      const pan = random(-.68, .68)
+      s.burst(s.inside, random(380, 690), .106, random(.045, .16) * stormRain, { pan, q: 1.7 })
+      s.tone(s.inside, random(215, 325), .069, .009 * stormRain, { pan, attack: .004 })
     }
     if (!winter && this.due('stream', .27, 1.16)) {
       const hz = random(380, 780)
@@ -90,7 +113,7 @@ export class Ambience {
       s.burst(bus, random(330, 640), .17, .32 * heat, { pan })
       s.burst(bus, random(850, 1800), .048, .26 * heat, { pan, delay: .029, attack: .002 })
     }
-    if (indoors && heat && catActivity(state, hour, winter) === 'cat_sleep' && this.due('cat', 4, 8)) {
+    if (indoors && heat && catActivity(state, hour, winter, weather === 'storm') === 'cat_sleep' && this.due('cat', 4, 8)) {
       // A low pulse train with audible upper harmonics, in two breathing phases.
       for (const delay of [0, 1.25]) {
         s.tone(s.inside, random(24, 27), 1.38, .043, {
@@ -99,15 +122,17 @@ export class Ambience {
         s.burst(s.inside, 138, 1.35, .092, { attack: .22, hold: .68, delay })
       }
     }
-    if (dawn && (summer || season === 'Весна') && !rain && this.due('birds', 4, 11)) {
+    const birds = 1 - (storm?.peak ?? 0) - (storm?.haze ?? 0)
+    const washed = storm && storm.progress > .87 && hour >= 5 && hour < 20
+    if ((washed || dawn && (summer || season === 'Весна')) && birds > .12 && rain < .2 && this.due('birds', 4, 11)) {
       const pan = random(-.82, .2)
       if (Math.random() < .29) {
-        s.tone(s.outside, 780, .27, .026, { attack: .05, hold: .55, pan })
-        s.tone(s.outside, 632, .41, .022, { attack: .046, hold: .48, delay: .31, pan })
+        s.tone(s.outside, 780, .27, .026 * birds, { attack: .05, hold: .55, pan })
+        s.tone(s.outside, 632, .41, .022 * birds, { attack: .046, hold: .48, delay: .31, pan })
       } else {
         for (let i = 0; i < 5; i++) {
           const hz = random(1420, 2120)
-          s.tone(s.outside, hz, random(.1, .21), .014, {
+          s.tone(s.outside, hz, random(.1, .21), .014 * birds, {
             pan: i < 3 ? pan : -pan, delay: i * .17 + (i >= 3 ? .55 : 0), end: hz * (i % 2 ? .72 : 1.24), hold: .51,
           })
         }
@@ -125,7 +150,7 @@ export class Ambience {
         s.tone(s.outside, hz * ratio, 1.3 / ratio, .032 / ratio, { pan: -.38 })
     }
     const day = Math.floor(state.hours / 24)
-    if (dawn && animals.buyRooster !== undefined && this.roosterDay !== day) {
+    if (weather !== 'storm' && dawn && animals.buyRooster !== undefined && this.roosterDay !== day) {
       this.roosterDay = day
       for (const [i, hz] of [420, 560, 485, 625].entries())
         s.tone(s.outside, hz, i === 3 ? .86 : .19, .027, {

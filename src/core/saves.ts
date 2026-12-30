@@ -6,6 +6,7 @@ import { contractKeys, dutyKeys, newDescendant, paths, wageGoods, yearHours, typ
 import { nameLimit, needs, normalizeName, type Need, type Order } from '../entities/person'
 import { actions, food, resumable, sites, type ActionKey } from '../systems/actions'
 import { buildingIds, distance, entrance, fire, guestPlace, groveIndices, heroStart, mapSize, plots, yardProps, yardPropSlots, type PlotStage } from '../world/map'
+import { barrelCapacity } from './weather'
 import { calendar } from './calendar'
 import { livestockActions } from '../systems/animals'
 import { buildings, camps, dwelling, dwellingPhase, hasInterior, hayCapacity, type DwellingPhase } from '../systems/construction'
@@ -265,6 +266,8 @@ function decodeState(input: Record<string, unknown>): GameState {
   state.money = number(input.money, 0, 1e9)
   if (!Number.isInteger(state.money * 4)) throw invalid()
   state.fireHours = state.fireRemoved ? 0 : number(input.fireHours)
+  state.barrelWater = number(input.barrelWater ?? 0, 0, barrelCapacity)
+  state.gardenWatered = flag(input.gardenWatered ?? false)
   state.torchHours = number(input.torchHours ?? 0, 0, 3)
   const stock = record(input.stock)
   for (const good of Object.keys(goods) as Good[]) {

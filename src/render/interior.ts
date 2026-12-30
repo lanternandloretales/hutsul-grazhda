@@ -1,4 +1,5 @@
-import { Container, Sprite } from 'pixi.js'
+import { Container, Graphics, Sprite, Texture } from 'pixi.js'
+import type { Storm } from '../core/storm'
 import type { GameState } from '../core/state'
 import { tableFoods } from '../entities/inventory'
 import { catActivity } from '../systems/animals'
@@ -26,15 +27,81 @@ const crafted = {
   buyGear: 'hutsul_gear_rack', craftCradle: 'cradle',
 } as const satisfies Record<keyof typeof furnishingPlans, SpriteKey>
 
+// Top left corners of the glass in the two cropped room shells.
+const glazing = [
+  [[237, 198, 26], [365, 136, 25]],
+  [[206, 203, 30], [304, 158, 29], [398, 116, 28]],
+]
+
+function windows(root: Container, level: number, glow: Texture) {
+  const group = root.addChild(new Container({ zIndex: 1.5, eventMode: 'none' }))
+  const panes = group.addChild(new Graphics())
+  const reflection = group.addChild(new Graphics())
+  const drops: { streak: Sprite; top: number }[] = []
+  const halos: Sprite[] = []
+  for (const [x, y, width] of glazing[level]) {
+    const halo = group.addChild(new Sprite({ texture: glow, tint: 0xc6e5ff, anchor: .5, blendMode: 'add' }))
+    halo.position.set(x + width / 2, y + 16)
+    halo.setSize(114, 138)
+    halos.push(halo)
+    const w = width / 2 - 2
+    for (let col = 0; col < 2; col++) {
+      for (let row = 0; row < 3; row++) {
+        const left = x + col * (w + 3), top = y - col * 7 + row * 16
+        panes.poly([left, top, left + w, top - 5, left + w, top + 8, left, top + 13]).fill(0xffffff)
+        const streak = group.addChild(new Sprite({ texture: Texture.WHITE, tint: 0xdce8ee }))
+        streak.setSize(.92, 5)
+        streak.x = left + 2 + (row * 7 + col * 3) % (w - 3)
+        drops.push({ streak, top })
+        const u = x + 46 + col * 24 + row * 16, v = y + 114 - col * 11 + row * 8
+        reflection.poly([u, v, u + 21, v - 10, u + 34, v - 4, u + 13, v + 6]).fill(0xd6e8ff)
+      }
+    }
+  }
+  return { group, panes, reflection, drops, halos }
+}
+
 export class InteriorView {
   readonly root = new Container({ sortableChildren: true, visible: false })
   private display?: Point
   private stride = 0
   private readonly pieces = new Map<string, Sprite>()
 
-  constructor(private readonly library: SpriteLibrary) {}
+  private glass: ReturnType<typeof windows>[]
+  private warmth: Sprite
 
-  render(state: GameState, width: number, height: number, target: string | undefined, festive: boolean, dt: number, moving: boolean, people = presence(state)) {
+  constructor(private readonly library: SpriteLibrary, glow: Texture) {
+    this.glass = [windows(this.root, 0, glow), windows(this.root, 1, glow)]
+    this.warmth = this.root.addChild(new Sprite({ texture: glow, anchor: .5, tint: 0xff9436, blendMode: 'add', zIndex: 500 }))
+    this.warmth.position.set(458, 224)
+    this.warmth.setSize(322, 246)
+  }
+
+  private lighting(state: GameState, storm?: Storm) {
+    const level = roomLevel(state) - 1
+    const shell = this.pieces.get('shell')!
+    const strength = storm ? storm.peak + storm.haze * .48 : 0
+    const dim = Math.round(strength * 79)
+    shell.tint = 0xffffff - dim * 0x010100 - Math.round(dim * .67)
+    this.glass[1 - level].group.visible = false
+    const { group, panes, reflection, drops, halos } = this.glass[level]
+    group.visible = shell.visible && strength > 0
+    this.warmth.visible = group.visible && state.stoveHours > 0
+    if (!storm || !group.visible) return
+    this.warmth.alpha = strength * (.42 + .018 * Math.sin(storm.time * 12))
+    group.alpha = strength
+    panes.tint = 0x69829e + (Math.round(109 * storm.flash) << 16) + (Math.round(102 * storm.flash) << 8) + Math.round(97 * storm.flash)
+    panes.alpha = .94
+    reflection.alpha = .51 * storm.flash
+    for (const halo of halos) halo.alpha = storm.flash * .24
+    for (let i = 0; i < drops.length; i++) {
+      const age = (i * .618 + storm.time * (.69 + i % 3 * .39)) % 1
+      drops[i].streak.y = drops[i].top + age * 8 - 2
+      drops[i].streak.alpha = storm.rain * Math.sin(age * Math.PI) * .52
+    }
+  }
+
+  render(state: GameState, width: number, height: number, target: string | undefined, festive: boolean, dt: number, moving: boolean, people = presence(state), storm?: Storm) {
     const job = state.hero.queue[0]
     if (job && isFurnishingAction(job.action)) this.library.get(crafted[job.action], true)
     const compact = width <= 900 || height <= 520
@@ -50,6 +117,7 @@ export class InteriorView {
 
     const owned = state.furnishings
     this.piece('shell', `interior_shell_lvl${roomLevel(state)}`, shell, 0)
+    this.lighting(state, storm)
     this.piece('rug', 'interior_rug', furnishings.rug, 1, !!owned.rug)
     this.piece('pokut', 'pokut', furnishings.pokut, 2, !!owned.pokut)
     this.piece('zherdka', 'zherdka', state.houseLevel === 1 ? furnishings.zherdka : [272, 235, 43, 37], 2, !!owned.zherdka)
@@ -93,7 +161,7 @@ export class InteriorView {
     this.piece('spouse', spouseAsset(state, 'full', festive, people.season), [sx, sy, 34, 75], floorDepth(sy), people.spouse === 'room')
     this.piece('elder', elderAsset(people.season, 'idle'), [393, 235, 34, 72], floorDepth(235), people.elderInside)
     this.piece('cat', 'cat_sleep', [458, 252, 31, 20], floorDepth(252),
-      catActivity(state, people.hour, people.season === 'Зима') === 'cat_sleep')
+      catActivity(state, people.hour, people.season === 'Зима', people.storm) === 'cat_sleep')
   }
 
   local(point: Point) {

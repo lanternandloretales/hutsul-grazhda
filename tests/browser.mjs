@@ -113,6 +113,8 @@ try {
     await slider.press('ArrowRight')
   }
   await click('[data-light=night]')
+  await loc('[data-preview=weather]').selectOption('storm')
+  await expect(loc('[data-weather]')).toHaveText('Гроза')
   await loc('[data-preview=season]').selectOption('Зима')
   await loc('[data-preview=weather]').selectOption('snow')
   await expect(loc('[data-season]')).toHaveText('Зима', { timeout: 15000 })

@@ -59,7 +59,7 @@ export function availableElderVisit(state: GameState): ElderVisit | undefined {
   if (year !== 1) return
   if (!elder.coldAdvice && (seasonAt(state.hours) === 'Осінь' || seasonAt(state.hours + 168) === 'Зима')) return 'cold'
   if (!elder.helped && (state.stock.salt === 0 || foodCount(state.stock) + state.stock.flour <= 2)) return 'help'
-  if (!elder.rainAdvice && weatherAt(state.hours + 9) === 'rain') return 'rain'
+  if (!elder.rainAdvice && ['rain', 'storm'].includes(weatherAt(state.hours + 9))) return 'rain'
 }
 
 export function updateElder(state: GameState, notify: (message: string) => void) {

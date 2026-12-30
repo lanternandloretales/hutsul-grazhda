@@ -1,7 +1,7 @@
 export const secondsPerDay = 300
 const epoch = Date.UTC(1841, 3, 1)
 const dayMs = 86_400_000
-const monthDay = (hours: number) => new Date(epoch + Math.floor(hours / 24) * dayMs)
+export const monthDay = (hours: number) => new Date(epoch + Math.floor(hours / 24) * dayMs)
 export const calendarYear = (hours: number) => monthDay(hours).getUTCFullYear()
 export function settlementYear(hours: number) {
   const date = monthDay(hours)

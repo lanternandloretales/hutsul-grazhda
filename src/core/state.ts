@@ -61,6 +61,8 @@ export interface GameState {
   gateOverride: boolean | null
   livestock: Partial<Record<LivestockAction, number>>
   wildlifeEncounter?: WildlifeEncounter
+  barrelWater: number
+  gardenWatered: boolean
   fireHours: number
   torchHours: number
   stoveLevel: 1 | 2 | 3 | 4
@@ -108,6 +110,8 @@ export function newGame(name?: string, preferred: FamilyNames = { spouse: '', da
     yardPropSlots: defaultYardSlots(),
     gateOverride: null,
     livestock: {},
+    barrelWater: 0,
+    gardenWatered: false,
     fireHours: 8,
     torchHours: 0,
     stoveLevel: 1,

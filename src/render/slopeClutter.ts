@@ -276,13 +276,14 @@ export class SlopeWater {
     this.marks.push({ view, x, y, dx, dy, phase, speed, opacity })
   }
 
-  update(time: number, season: Season) {
+  update(time: number, season: Season, rain = 0) {
     this.root.alpha = season === 'Зима' ? .64 : 1
     for (const { view, x, y, dx, dy, phase, speed, opacity } of this.marks) {
       const t = (time * speed + phase) % 1
       const across = Math.max(74, Math.min(96, x + dx * t))
       view.position.set(across * this.width / 100, (y + dy * t) * this.height / 100)
-      view.alpha = Math.sin(t * Math.PI) ** 2 * opacity
+      view.scale.set(1 + rain * .72)
+      view.alpha = Math.sin(t * Math.PI) ** 2 * opacity * (1 + rain * 1.25)
     }
   }
 }

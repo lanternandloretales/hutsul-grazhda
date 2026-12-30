@@ -1,5 +1,5 @@
 import { calendar, seasonAt, seasonKey, secondsPerDay } from './calendar'
-import { weatherAt } from './weather'
+import { barrelCapacity, peakStorm, stormProgress, weatherAt } from './weather'
 import { writeChronicle } from './chronicle'
 import type { GameState, Speed } from './state'
 import { actions, blocked, food, resumable, getCost, needsTorch, sitePosition, torchFuel, type ActionKey } from '../systems/actions'
@@ -95,7 +95,7 @@ export function order(state: GameState, target: string, action: ActionKey, notif
 interface Movement { destination?: Point; path: Point[] }
 interface WorkMovement extends Movement { job?: Order }
 
-function walkToWork(state: GameState, job: Order, movement: WorkMovement) {
+function walkToWork(state: GameState, job: Order, movement: WorkMovement, stride: number) {
   if (isInteriorTarget(job.target)) {
     const target = approaches[job.target]
     if (movement.job !== job || movement.destination !== target) {
@@ -120,7 +120,7 @@ function walkToWork(state: GameState, job: Order, movement: WorkMovement) {
     } : target
     movement.path = walkPath(state, destination, true)
   }
-  return followPath(position, movement.path, step * 17)
+  return followPath(position, movement.path, stride)
 }
 
 function walk(position: Point, destination: Point, movement: Movement, stride: number): boolean {
@@ -160,7 +160,7 @@ function followRoom(state: GameState, path: Point[], target?: RoomTarget) {
 }
 
 interface RoomWalk { path: Point[]; target?: RoomTarget; arrive?: () => void }
-export function createLoop(notify: Notice, onFinish: (action: ActionKey) => void = () => {}) {
+export function createLoop(notify: Notice, onFinish: (action: ActionKey) => void = () => {}, onQuench?: () => void) {
   // Carry fractional minutes across frames. Recalculate the rate at each minute
   // boundary so a long frame cannot accelerate the next queued task.
   let remainder = 0
@@ -237,7 +237,7 @@ export function createLoop(notify: Notice, onFinish: (action: ActionKey) => void
         seconds -= duration
         remainder = 0
         const moving = this.moving
-        tick(state, heroPath, guestPath, manualPath, roomWalk, notify, activity, indoors, onFinish)
+        tick(state, heroPath, guestPath, manualPath, roomWalk, notify, activity, indoors, onFinish, onQuench)
         if ((moving || head) && !this.moving && !state.hero.queue.length) {
           activity.walking = false
           activity.working = undefined
@@ -251,14 +251,14 @@ export function createLoop(notify: Notice, onFinish: (action: ActionKey) => void
     },
     waitUntil(state: GameState, hours: number, indoors = false) {
       while (state.hours + 1e-8 < hours && !state.wildlifeEncounter) {
-        tick(state, heroPath, guestPath, manualPath, roomWalk, notify, activity, indoors)
+        tick(state, heroPath, guestPath, manualPath, roomWalk, notify, activity, indoors, undefined, onQuench)
       }
     },
   }
 }
 
 function tick(state: GameState, heroPath: WorkMovement, guestPath: Movement, manualPath: Point[], roomWalk: RoomWalk, notify: Notice,
-  activity: Activity, indoors: boolean, onFinish?: (action: ActionKey) => void) {
+  activity: Activity, indoors: boolean, onFinish?: (action: ActionKey) => void, onQuench?: () => void) {
   const previousTime = state.hours
   const previousHour = Math.floor(previousTime % 24)
   const wasNight = isNight(state.hours)
@@ -299,6 +299,22 @@ function tick(state: GameState, heroPath: WorkMovement, guestPath: Movement, man
   if (currentHour !== previousHour && currentHour === 9) announceNext(state, notify)
   const weather = weatherAt(state.hours)
   const precipitation = weather === 'rain' || weather === 'snow'
+  const progress = stormProgress(state.hours)
+  const downpour = peakStorm(progress)
+  const stride = step * 17 * (downpour ? .84 : 1)
+  if (progress === 0) writeChronicle(state, 'Гроза прийшла з Чорногори.')
+  if (downpour) {
+    if (state.fireHours > 0 && !state.fireRemoved) {
+      state.fireHours = 0
+      onQuench?.()
+      notify('Злива загасила багаття. Після грози його можна розпалити знову.')
+    }
+    const garden = state.plots.garden
+    if (garden.stage === 'sown' || garden.stage === 'tilled') state.gardenWatered = true
+  }
+  if (state.buildings.barrel && (downpour || weather === 'rain')) {
+    state.barrelWater = Math.min(barrelCapacity, state.barrelWater + step * (downpour ? 24 : 3))
+  }
   const fireWasLit = state.fireHours > 0
   state.fireHours = Math.max(0, state.fireHours - step)
   if (state.fireHours < 1e-8) state.fireHours = 0
@@ -323,13 +339,13 @@ function tick(state: GameState, heroPath: WorkMovement, guestPath: Movement, man
     if (followRoom(state, roomWalk.path, roomWalk.target)) roomWalk.arrive?.()
   } else if (walking) {
     activity.walking = true
-    followPath(hero.position, manualPath, step * 17)
+    followPath(hero.position, manualPath, stride)
   } else if (job) {
     const reason = blocked(state, job.target, job.action, job.meal)
     if (reason) {
       const summary = cancelOrder(state)
       notify(reason + (job.progress && resumable(job.action) ? ' ' + summary : ''))
-    } else if (walkToWork(state, job, heroPath)) {
+    } else if (walkToWork(state, job, heroPath, stride)) {
       const nightWork = needsTorch(state, job.target, job.action)
       if (nightWork) lightTorch(state, job.action)
       if (job.action === 'warm' && state.fireHours < .15) {
@@ -388,7 +404,10 @@ function tick(state: GameState, heroPath: WorkMovement, guestPath: Movement, man
   const cold = (night ? 8 : 3) + calendarSeasonCold(state.hours)
   const heat = nearFire ? 20 : nearStove ? 20 + state.stoveLevel * 2 - damageAt(state, 'cabin') * 3 : 0
   const sleepHeat = inRoom ? (nearStove ? 14 : 8) : state.camp === 'kuren' ? 7 : 3
-  const exposure = inRoom ? cold * .2 : cold + (precipitation ? 3 : 0)
+  const covered = activity.working && (job.target === 'forge' && state.buildings.forge ||
+    job.target === 'smokehouse' && state.buildings.smokehouse >= 3 || job.target === 'carpentry' && state.buildings.carpentry)
+  const soaking = downpour && !heroAway && !covered
+  const exposure = inRoom ? cold * .2 : cold + (soaking ? activity.working ? 10 : 6 : precipitation ? 3 : 0)
   needs.warmth = clamp(needs.warmth + (sleeping ? sleepHeat : heat - exposure) * step)
   const hardship = Math.min(needs.satiety, needs.warmth, needs.rest) < 20
   const vigor = heroTraits.reduce((sum, trait) => sum + traits[trait].vigor, 0)

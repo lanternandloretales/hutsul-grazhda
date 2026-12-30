@@ -2,7 +2,7 @@ import { calendar, holidayAt, seasonAt, seasons, type Season } from '../core/cal
 import type { Effect } from '../core/audio'
 import { exportSave, saveIds, saveTitle, slotInfo, type SaveId } from '../core/saves'
 import type { GameState, Speed } from '../core/state'
-import { dayParts, previewWeather, weatherAt, weatherNames, type AtmospherePreview } from '../core/weather'
+import { barrelCapacity, dayParts, previewWeather, weatherAt, weatherNames, type AtmospherePreview } from '../core/weather'
 import { benefit, crafts, craftKeys, tier, thresholds, titles, type Skills } from '../entities/mastery'
 import { dialect, edibleGoods, foodCount, goods, tableFoods, type Good, type Meal } from '../entities/inventory'
 import { brides, isBride, suggestedName, type BrideId, type FamilyEvent } from '../entities/family'
@@ -419,8 +419,9 @@ export class Hud {
     this.set('[data-weather]', weatherNames[weather])
     const until = 8 - state.hours % 8
     const next = weatherAt(state.hours + until)
-    const forecast = !preview.weather && !preview.season && until <= 4 && next !== weather && (next === 'rain' || next === 'snow')
-    this.set('[data-forecast]', forecast ? '→ ' + weatherNames[next] + ' за ' + Math.ceil(until) + ' год' : '')
+    const forecast = !preview.weather && !preview.season && until <= 4 && next !== weather && (next === 'rain' || next === 'snow' || next === 'storm')
+    const omen = until > 2 ? 'Парно перед грозою' : 'З Чорногори суне грозова хмара'
+    this.set('[data-forecast]', forecast && next === 'storm' ? omen : forecast ? '→ ' + weatherNames[next] + ' за ' + Math.ceil(until) + ' год' : '')
     this.set('[data-time]', date.time)
     this.set('[data-sun]', date.night ? '☾' : '☀')
     const florins = Math.floor(state.money / 60)
@@ -912,6 +913,8 @@ export class Hud {
     else if (id === 'orchard') summary = state.orchardReadyAt === null ? 'Місце для саджанця'
       : seasonAt(state.hours) === 'Зима' ? 'Зимовий спокій' : !blocked(state, id, 'pickApples') ? 'Яблука достигли' : 'Яблука достигнуть восени'
     else if (id.startsWith('bush-')) summary = `Пожива · ${help('афини', 'Карпатська назва чорниць.')}, цілющі трави`
+    if (id === 'barrel' && state.buildings.barrel) summary += ` · Чиста вода ${Math.floor(state.barrelWater)}/${barrelCapacity}`
+    if (id === 'garden' && state.gardenWatered) summary += ' · Полито зливою'
     if (id === 'cabin' && state.plots.cabin.stage === 'roof') {
       const lock = constructionLock(state, state.houseLevel === 1 ? 'upgradeHouse' : 'fortress')
       if (lock) summary += ' · ' + lock

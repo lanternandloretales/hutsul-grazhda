@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { streamLevel } from '../src/core/ambience'
+import { Ambience, streamLevel } from '../src/core/ambience'
+import { Storm } from '../src/core/storm'
 import { GameAudio } from '../src/core/audio'
 import { dateHours } from '../src/core/calendar'
 import { createLoop } from '../src/core/game'
@@ -121,6 +122,40 @@ class TestContext {
 const frame = { indoors: false, weather: 'rain', hour: 7, season: 'Літо', camera: home, walking: true, quiet: false } as const
 
 describe('Web Audio and game state', () => {
+  it.each([
+    [false, false, 2.2, 4.2],
+    [true, false, .6, 1.5],
+    [false, true, 1, 3],
+    [true, true, 1, 3],
+  ] as const)('queues thunder only on a discharge (close=%s, indoors=%s)', (close, indoors, min, max) => {
+    const ctx = new TestContext()
+    const s = new Synth(ctx as unknown as AudioContext)
+    s.scene(indoors)
+    const ambience = new Ambience(s)
+    const state = newGame()
+    const storm = new Storm()
+    const burst = vi.spyOn(s, 'burst')
+    const update = () => ambience.update(state, indoors, 'storm', 12, 'Літо', home, storm)
+    storm.update(.016, 0, true, true)
+    storm.close = close
+    update()
+    const rolls = burst.mock.calls.filter(([,hz]) => hz >= 45 && hz <= 120)
+    expect(rolls).toHaveLength(5)
+    expect(rolls[0][0]).toBe(s.outside)
+    const delay = rolls[0][4]!.delay!
+    expect(delay).toBeGreaterThanOrEqual(min)
+    expect(delay).toBeLessThanOrEqual(max)
+    expect(rolls[4][4]!.delay).toBeGreaterThan(delay + 1.5)
+    expect(burst.mock.calls.some(([,hz,,,env]) => hz === 1260 && env?.delay === delay)).toBe(close && !indoors)
+    expect(s.walls.frequency.value).toBe(indoors ? 390 : 18000)
+    expect(s.outside.gain.value).toBe(indoors ? .4 : 1)
+    expect(burst.mock.calls.some(([bus]) => bus === s.inside)).toBe(indoors)
+    burst.mockClear()
+    storm.update(.05, 0, true, true)
+    update()
+    expect(burst).not.toHaveBeenCalled()
+  })
+
   it('stores all three channels in localStorage, including zero, and restores legacy saves', () => {
     const store = new Map()
     vi.stubGlobal('localStorage', { setItem: store.set.bind(store), getItem: store.get.bind(store) })

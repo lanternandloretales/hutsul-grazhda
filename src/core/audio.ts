@@ -8,6 +8,7 @@ import { sound, workEffect, type Effect } from './effects'
 import { moodAt, Score, trembita } from './music'
 import type { GameState } from './state'
 import { random, Synth } from './synth'
+import type { Storm } from './storm'
 import type { Weather } from './weather'
 
 export type { Effect }
@@ -15,6 +16,7 @@ export type { Effect }
 interface AudioFrame {
   indoors: boolean
   weather: Weather
+  storm?: Storm
   hour: number
   season: Season
   camera: Point
@@ -133,7 +135,7 @@ export class GameAudio {
     this.stage = stage
     this.season = actual
     if (state.settings.muted) return
-    this.ambience?.update(state, indoors, weather, hour, season, camera)
+    this.ambience?.update(state, indoors, weather, hour, season, camera, frame.storm)
     if (state.settings.musicVolume) {
       if (spring || built) trembita(s)
       const festive = now < this.danceUntil || openMarket(state, 'fair') || state.family.celebrationUntil > state.hours
@@ -149,6 +151,13 @@ export class GameAudio {
       this.nextWork = now + (effect === 'water' ? 1.35 : random(.61, .79))
       if (effect) sound(s, effect)
     }
+  }
+
+  quench() {
+    const s = this.synth
+    if (!s || this.hidden || s.ctx.state !== 'running' || this.settings?.muted || !this.settings?.ambienceVolume) return
+    s.burst(s.outside, 1870, .86, .55, { attack: .036, hold: .22, q: .65 })
+    s.burst(s.outside, 820, .55, .32, { delay: .17 })
   }
 
   play(effect: Effect) {

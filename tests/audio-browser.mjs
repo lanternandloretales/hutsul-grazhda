@@ -34,7 +34,8 @@ try {
 
   const levels = await page.evaluate(async () => {
     const { Synth } = await import('/src/core/synth.ts')
-    const { Ambience } = await import('/src/core/ambience.ts')
+    const { Ambience, queueThunder } = await import('/src/core/ambience.ts')
+    const { Storm } = await import('/src/core/storm.ts')
     const { newGame } = await import('/src/core/state.ts')
     const { sound } = await import('/src/core/effects.ts')
     const { trembita } = await import('/src/core/music.ts')
@@ -63,11 +64,29 @@ try {
       }
       return { peak, rms: Math.sqrt(energy / (2 * rate)) }
     }
-    return { yard: await measure(false), cabin: await measure(true), stress: await measure(false, true) }
+    async function thunder(close, indoors) {
+      const ctx = new OfflineAudioContext(2, rate * 6, rate)
+      const s = new Synth(ctx)
+      s.mix(newGame().settings, false)
+      s.scene(indoors)
+      const storm = new Storm()
+      storm.close = close
+      queueThunder(s, storm, indoors)
+      const samples = (await ctx.startRendering()).getChannelData(0)
+      return samples.findIndex(value => Math.abs(value) > .00001) / rate
+    }
+    return {
+      yard: await measure(false), cabin: await measure(true), stress: await measure(false, true),
+      near: await thunder(true, false), far: await thunder(false, false), muffled: await thunder(true, true),
+    }
   })
   console.log(levels)
   assert.ok(levels.cabin.rms > .00001 && levels.cabin.rms < levels.yard.rms * .4)
   assert.ok(levels.stress.peak > .1 && levels.stress.peak < 1)
+  // Allow for compressor lookahead and the first non-zero samples of the attack.
+  assert.ok(levels.near >= .6 && levels.near < 1.53)
+  assert.ok(levels.far >= 2.2 && levels.far < 4.23)
+  assert.ok(levels.muffled >= 1 && levels.muffled < 3.03)
   assert.deepEqual(errors, [])
 } finally {
   await browser?.close()

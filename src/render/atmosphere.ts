@@ -1,5 +1,8 @@
 import { CanvasSource, Container, Rectangle, RenderTexture, Sprite, Texture, type Renderer } from 'pixi.js'
 import type { Weather } from '../core/weather'
+import type { Storm } from '../core/storm'
+import { Lightning } from './lightning'
+import { Downpour } from './downpour'
 import type { Season } from '../core/calendar'
 import type { GameState } from '../core/state'
 import { mapSize, trees, type Point } from '../world/map'
@@ -14,11 +17,14 @@ const lights: readonly Light[] = [
   [9.5, 0xfffaed, 0, .07], [16.5, 0xfffaed, 0, .07], [19, 0xe7a465, .22, .66],
   [21.5, 0x5a72a9, .90, 1], [24, 0x526ca4, 1, 1],
 ]
-const weatherLight: Record<Weather, number> = { clear: 0xffffff, wind: 0xf6f5ff, rain: 0x9fb5d2, snow: 0xc2d1ec, fog: 0xb8c5c4 }
+const weatherLight: Record<Weather, number> = { clear: 0xffffff, wind: 0xf6f5ff, rain: 0x9fb5d2, storm: 0xffffff, snow: 0xc2d1ec, fog: 0xb8c5c4 }
+
+function channel(a: number, b: number, amount: number) {
+  return Math.round((a & 255) * (1 - amount) + (b & 255) * amount)
+}
 
 function mixColor(a: number, b: number, amount: number) {
-  const channel = (shift: number) => Math.round((a >> shift & 255) * (1 - amount) + (b >> shift & 255) * amount)
-  return (channel(16) << 16) | (channel(8) << 8) | channel(0)
+  return (channel(a >> 16, b >> 16, amount) << 16) | (channel(a >> 8, b >> 8, amount) << 8) | channel(a, b, amount)
 }
 
 function stampAtlas() {
@@ -78,12 +84,28 @@ function vignetteTexture() {
   return new Texture({ source: new CanvasSource({ resource: canvas }) })
 }
 
-export interface Lamp { point: Point; scale: number; strength?: number }
-interface HouseLight { windows: Lamp[]; chimney?: Lamp }
+export class Lamp {
+  point = { x: 0, y: 0 }
+  scale = 1
+  strength = 0
+  place(x: number, y: number, scale: number, strength = 1) {
+    this.point.x = x
+    this.point.y = y
+    this.scale = scale
+    this.strength = strength
+  }
+}
+const diameters = [215, 87, 114, 114, 142, 126]
 interface Particle { sprite: Sprite; x: number; y: number; seed: number }
 const wrap = (value: number) => value - Math.floor(value)
 
 export class Atmosphere {
+  readonly hearth = new Lamp()
+  readonly torch = new Lamp()
+  readonly windows = [new Lamp(), new Lamp()]
+  readonly stations = [new Lamp(), new Lamp()]
+  readonly chimney = new Lamp()
+  private lamps = [this.hearth, this.torch, ...this.windows, ...this.stations]
   readonly budget = new ParticleBudget()
   readonly back = new Container({ eventMode: 'none' })
   readonly root = new Container({ eventMode: 'none' })
@@ -92,12 +114,18 @@ export class Atmosphere {
   private illumination = new Container()
   private rays = new Container()
   private lightMap = RenderTexture.create({ width: 2, height: 2, resolution: .5, dynamic: true })
+  private lightPass = { container: this.illumination, target: this.lightMap, clear: true }
   private size = { width: 0, height: 0 }
   private shading = new Sprite({ texture: this.lightMap, blendMode: 'multiply' })
   private sky = new Sprite(Texture.WHITE)
   private weather = new Sprite({ texture: Texture.WHITE, blendMode: 'multiply' })
   private vignette = new Sprite({ texture: vignetteTexture(), blendMode: 'multiply' })
   private atlas = stampAtlas()
+  readonly softLight = this.atlas.glow
+  private lightning = new Lightning(this.atlas.glow)
+  private downpour: Downpour
+  private veil = new Sprite(Texture.WHITE)
+  private reflections = Array.from({ length: 2 }, () => this.stamp(this.fixtures, this.atlas.glow, 0xffb057))
   private random = generator(1839)
   private rain = this.pool(this.front, this.atlas.rain, 54)
   private distantSnow = this.pool(this.back, this.atlas.snow, 28)
@@ -133,51 +161,77 @@ export class Atmosphere {
     for (const { sprite } of this.motes) sprite.tint = 0xffe390
     for (const { sprite } of this.drift) sprite.tint = 0xddebff
     this.illumination.addChild(this.sky, this.weather, this.vignette, this.rays)
-    this.root.addChild(this.shading, this.fixtures, this.front)
+    this.downpour = new Downpour(toWorld, this.atlas.glow, this.budget)
+    this.fixtures.addChild(this.downpour.ground)
+    this.root.addChild(this.shading, this.veil, this.fixtures, this.front, this.lightning.root, this.downpour.rain)
     for (const { light, ember } of this.glow) light.blendMode = ember.blendMode = 'add'
   }
 
   render(renderer: Renderer, time: number, hour: number, weather: Weather, width: number, height: number, offset: Point,
-    scale: number, fire: Lamp | undefined, house: HouseLight | undefined, torch: Lamp | undefined, stations: (Lamp | undefined)[]) {
+    scale: number, groundY: number, storm: Storm) {
     if (width < 2 || height < 2) return
-    const end = lights.findIndex(([time]) => time > hour)
+    let end = 1
+    while (lights[end][0] <= hour) end++
     const [from, color, night, lamp] = lights[end - 1]
     const [to, nextColor, nextNight, nextLamp] = lights[end]
     const progress = (hour - from) / (to - from)
-    const strength = lamp + (nextLamp - lamp) * progress
-    this.sky.tint = mixColor(color, nextColor, progress)
-    this.weather.tint = weatherLight[weather]
+    const dusk = night + (nextNight - night) * progress
+    const daylight = lamp + (nextLamp - lamp) * progress
+    const strength = daylight + (1 - daylight) * (.38 * storm.haze + .92 * storm.peak)
+    const slate = mixColor(0x2b3a4a, 0x1e2938, storm.gust)
+    const peak = mixColor(slate, 0x0d1420, dusk)
+    // Keep midtones readable, especially at night. Multiply for the incident
+    // light and lay a thin coloured veil over the darkest parts of the slope.
+    const base = mixColor(color, nextColor, progress)
+    const olive = mixColor(0x6e7568, 0xc59545, .21)
+    const skylight = mixColor(peak, 0x446ab0, (1 - dusk) * .64)
+    this.sky.tint = mixColor(mixColor(base, olive, storm.haze * .72), skylight, storm.peak * .77)
+    this.weather.tint = mixColor(weatherLight[weather], weatherLight.fog, storm.fog)
     this.weather.visible = weather !== 'clear'
+    this.veil.visible = weather === 'storm'
+    this.veil.tint = mixColor(0x3b4954, peak, storm.peak)
+    this.veil.alpha = .21 * storm.haze + (.34 - .09 * dusk) * storm.peak
+    this.downpour.update(storm, width, height)
+    this.lightning.update(storm, width, height)
     this.vignette.alpha = .12 + (night + (nextNight - night) * progress) * .55
     if (this.size.width !== width || this.size.height !== height) {
       this.size = { width, height }
       this.lightMap.resize(Math.ceil(width / 2) * 2, Math.ceil(height / 2) * 2)
-      for (const layer of [this.sky, this.weather, this.vignette, this.shading]) layer.setSize(width, height)
+      for (const layer of [this.sky, this.weather, this.vignette, this.shading, this.veil]) layer.setSize(width, height)
     }
     this.back.position.set(-offset.x / scale, -offset.y / scale)
     this.back.scale.set(1 / scale)
-    for (const layer of [this.rays, this.fixtures]) {
-      layer.position.copyFrom(offset)
-      layer.scale.set(scale)
-    }
-    const lamps = [fire, torch, house?.windows[0], house?.windows[1], ...stations]
-    const diameters = [215, 87, 114, 114, 142, 126]
-    for (const [index, { light, ember }] of this.glow.entries()) {
+    this.rays.position.copyFrom(offset)
+    this.rays.scale.set(scale)
+    this.fixtures.position.copyFrom(offset)
+    this.fixtures.scale.set(scale)
+    const lamps = this.lamps
+    for (let index = 0; index < this.glow.length; index++) {
+      const { light, ember } = this.glow[index]
       const flicker = .90 + Math.sin(time * 9 + index) * .06 + Math.sin(time * 17) * .035
       const size = diameters[index]
+      const warmth = index >= 2 ? storm.peak : 0
+      light.tint = mixColor(0xffffc0, 0xffa242, warmth)
+      ember.tint = mixColor(0xffb15c, 0xffa242, warmth)
       this.light(light, lamps[index], size, size * .66, strength * flicker * .73)
-      this.light(ember, lamps[index], size * .37, size * .31, strength * flicker * .27)
+      this.light(ember, lamps[index], size * .37, size * .31, strength * flicker * (.27 + warmth * .58))
+      if (index === 2 || index === 3) {
+        const wet = this.reflections[index - 2]
+        const window = lamps[index]
+        this.light(wet, window, 84, 30, (.21 + .036 * Math.sin(time * 24 + index)) * storm.rain * strength)
+        if (wet.visible) wet.y = groundY + 13 * window.scale
+      }
     }
-    renderer.render({ container: this.illumination, target: this.lightMap, clear: true })
+    renderer.render(this.lightPass)
     const count = this.budget.count(this.smoke.length)
     for (let index = 0; index < this.smoke.length; index++) {
       const { sprite, seed } = this.smoke[index]
-      sprite.visible = !!house?.chimney && index < count
-      if (!sprite.visible || !house?.chimney) continue
-      const { point, scale } = house.chimney
+      sprite.visible = this.chimney.strength > 0 && index < count
+      if (!sprite.visible) continue
+      const { point, scale } = this.chimney
       const age = wrap(time * .27 + index / count)
-      const wind = weather === 'wind' ? 49 : weather === 'snow' || weather === 'rain' ? 25 : 10
-      sprite.position.set(point.x + (wind * age + Math.sin(time * 1.6 + seed * 3) * 6) * age * scale, point.y - 48 * age * scale)
+      const wind = weather === 'wind' ? 49 : weather === 'snow' || weather === 'rain' ? 25 : 10 + storm.wind * 89
+      sprite.position.set(point.x + (wind * age + Math.sin(time * 1.6 + seed * 3) * 6) * age * scale, point.y - (48 - 34 * storm.wind) * age * scale)
       sprite.setSize((11 + age * 29) * scale, (10 + age * 24) * scale)
       sprite.tint = 0xb6c6d8
       sprite.alpha = Math.sin(Math.PI * age) * (weather === 'rain' ? .30 : .44)
@@ -265,12 +319,12 @@ export class Atmosphere {
     }
   }
 
-  private light(sprite: Sprite, lamp: Lamp | undefined, width: number, height: number, opacity: number) {
-    sprite.visible = !!lamp && opacity > .01
-    if (!sprite.visible || !lamp) return
+  private light(sprite: Sprite, lamp: Lamp, width: number, height: number, opacity: number) {
+    sprite.visible = lamp.strength > 0 && opacity > .01
+    if (!sprite.visible) return
     sprite.position.copyFrom(lamp.point)
     sprite.setSize(width * lamp.scale, height * lamp.scale)
-    sprite.alpha = opacity * (lamp.strength ?? 1)
+    sprite.alpha = opacity * lamp.strength
   }
 
   private snow(pool: Particle[], time: number, width: number, height: number, active: boolean, count: number, near: boolean) {

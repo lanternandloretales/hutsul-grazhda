@@ -1,4 +1,6 @@
 import { practice, skillPace } from '../entities/mastery'
+import { peakStorm, stormProgress } from '../core/weather'
+import { isInteriorTarget } from './interior'
 import { writeChronicle } from '../core/chronicle'
 import type { GameState } from '../core/state'
 import { contracts, duties, newDescendant, newHand, paths, rankPace, traitPair, traits, yearHours,
@@ -186,6 +188,7 @@ function work(state: GameState, hand: Hand, seed: number, priorities: readonly D
   }
   const job = hand.job
   if (!job) return
+  if (!isInteriorTarget(job.target) && peakStorm(stormProgress(state.hours))) return
   job.progress += hours * skillPace(hand.skills, job.action) * rankPace(hand.practice) * (hand.health / 200 + .5) *
     traitPair(seed).reduce((rate, trait) => rate * traits[trait].pace, 1)
   if (job.progress + 1e-8 < actions[job.action].hours) return

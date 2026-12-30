@@ -56,6 +56,9 @@ export function finish(state: GameState, id: string, key: ActionKey, meal?: Meal
   transfer(state.stock, harvestYield(state, id, key))
   const carpathian = state.family.spouseType === 'carpathian' ? 1 : 0
   switch (key) {
+    case 'drawWater':
+      if (id === 'barrel') state.barrelWater = Math.max(0, state.barrelWater - 2)
+      break
     case 'removeFire':
       state.fireRemoved = true
       state.fireHours = 0
@@ -114,6 +117,7 @@ export function finish(state: GameState, id: string, key: ActionKey, meal?: Meal
       plot.readyAt = state.hours + 36
       break
     case 'harvest':
+      state.gardenWatered = false
       plot.stage = 'tilled'
       plot.readyAt = 0
       const season = seasonKey(state.hours)

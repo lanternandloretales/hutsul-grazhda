@@ -52,6 +52,7 @@ function weatherDamage(state: GameState, hour: number, notify: (message: string)
   const day = Math.floor(state.hours / 24)
   if (hour !== 18 || day < 12) return
   const weather = weatherAt(state.hours)
+  if (weather === 'storm') return
   const event = (weather === 'wind' || weather === 'rain') && day % 9 === 4 ? 'Буревій'
     : weather === 'rain' && seasonAt(state.hours) === 'Літо' && day % 7 === 5 ? 'Град'
     : day % 29 === 16 && (state.stoveHours > 0 || state.survival.forgeHours > 0 || state.survival.smokeHours > 0) ? 'Пожежа' : undefined
