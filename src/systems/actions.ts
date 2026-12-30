@@ -136,10 +136,7 @@ export const mealValue = (state: GameState, meal: Meal) =>
 export const food = (state: GameState, site?: string) =>
   (site === 'table' ? tableFoods : edibleGoods).find(key => state.stock[key] > 0)
 export const fuel = (state: GameState) => state.stock.wood > 0 ? 'wood' : undefined
-export const torchFuel = (state: GameState, reserved: Supplies) =>
-  state.stock.wood > (reserved.wood ?? 0) ? 'wood' : undefined
-
-export function needsTorch(state: GameState, id: string, action: ActionKey) {
+export function exposedAtNight(state: GameState, id: string, action: ActionKey) {
   const hour = state.hours % 24
   if (hour >= 6 && hour < 20) return false
   if (isInteriorTarget(id) || id === 'furnish' || action === 'upgradeHouse' || ['sleep', 'eat', 'heal', 'fuel', 'warm', 'restBench'].includes(action)) return false

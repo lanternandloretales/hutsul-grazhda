@@ -289,7 +289,7 @@ img[data-art]:not([src]) { visibility: hidden; }
 .bride-card small { font-size: 10px; line-height: 1.2; color: #694e36; }
 .dialog-character { display: flex; align-items: center; gap: 10px; margin-block: 8px; }
 .dialog-character .portrait-card { flex: 0 0 82px; }
-.guest-dialog[data-event="wildlife"] .portrait-card { flex-basis: 110px; }
+.guest-dialog[data-event="wildlife"] .portrait-card { flex-basis: 110px; filter: drop-shadow(0 2px 4px var(--wildlife-accent)); }
 .guest-dialog[data-event="wildlife"] .slot-art { object-position: center; }
 .wedding-pair { display: flex; justify-content: center; gap: 10px; }
 .wedding-pair .portrait-card { width: min(97px, 33%); }

@@ -2,7 +2,7 @@ import { calendar, seasonAt, seasonKey, secondsPerDay } from './calendar'
 import { barrelCapacity, peakStorm, stormProgress, weatherAt } from './weather'
 import { writeChronicle } from './chronicle'
 import type { GameState, Speed } from './state'
-import { actions, blocked, food, resumable, getCost, needsTorch, sitePosition, torchFuel, type ActionKey } from '../systems/actions'
+import { actions, blocked, food, resumable, exposedAtNight, sitePosition, type ActionKey } from '../systems/actions'
 import { finish, stoke } from '../systems/homestead'
 import { distance, entrance, fire, guestPlace, mapSize, route, trees, type Point } from '../world/map'
 import { approaches, doorSlot, furnishings, roomPath, roomWalkable, type RoomTarget } from '../world/room'
@@ -118,7 +118,7 @@ function walkToWork(state: GameState, job: Order, movement: WorkMovement, stride
       x: target.x + (position.x < target.x ? -.65 : .65),
       y: target.y + .28,
     } : target
-    movement.path = walkPath(state, destination, true)
+    movement.path = walkPath(state, destination, true, 'approach')
   }
   return followPath(position, movement.path, stride)
 }
@@ -159,19 +159,28 @@ function followRoom(state: GameState, path: Point[], target?: RoomTarget) {
   return true
 }
 
+export interface WalkingRoute { path: readonly Point[]; target?: string }
 interface RoomWalk { path: Point[]; target?: RoomTarget; arrive?: () => void }
 export function createLoop(notify: Notice, onFinish: (action: ActionKey) => void = () => {}, onQuench?: () => void) {
   // Carry fractional minutes across frames. Recalculate the rate at each minute
   // boundary so a long frame cannot accelerate the next queued task.
   let remainder = 0
   let onArrival: (() => void) | undefined
+  let manualTarget: string | undefined
   let manualPath: Point[] = []
   let roomWalk: RoomWalk = { path: [] }
   const heroPath: WorkMovement = { path: [] }
   const guestPath: Movement = { path: [] }
   const activity: Activity = { walking: false }
   return {
-    get waypoint() { return manualPath[0] ?? (activity.walking ? heroPath.path[0] : undefined) },
+    routeFor(state: GameState, indoors: boolean): WalkingRoute | undefined {
+      if (indoors && roomWalk.path.length) return roomWalk
+      if (!indoors && manualPath.length) return { path: manualPath, target: manualTarget }
+      const job = state.hero.queue[0]
+      if (job && job === heroPath.job && activity.walking && heroPath.path.length && isInteriorTarget(job.target) === indoors) {
+        return { path: heroPath.path, target: job.target }
+      }
+    },
     get moving() { return manualPath.length > 0 || roomWalk.path.length > 0 },
     get activity() { return activity },
     reset() {
@@ -204,9 +213,10 @@ export function createLoop(notify: Notice, onFinish: (action: ActionKey) => void
       }
       return point
     },
-    move(state: GameState, destination: Point, painted: boolean, arrive?: () => void) {
-      const path = walkPath(state, destination, painted)
+    move(state: GameState, destination: Point, painted: boolean, arrive?: () => void, target?: string) {
+      const path = walkPath(state, destination, painted, target ? 'approach' : 'exact')
       if (!path.length) return
+      manualTarget = target
       manualPath = path
       onArrival = arrive
       interrupt(state, notify)
@@ -320,7 +330,6 @@ function tick(state: GameState, heroPath: WorkMovement, guestPath: Movement, man
   if (state.fireHours < 1e-8) state.fireHours = 0
   if (fireWasLit && state.fireHours === 0) notify('Вогнище згасло. Підкиньте дров, щоб розпалити його.')
   state.stoveHours = Math.max(0, state.stoveHours - step)
-  state.torchHours = Math.max(0, state.torchHours - step)
   state.survival.forgeHours = Math.max(0, state.survival.forgeHours - step)
   state.survival.smokeHours = Math.max(0, state.survival.smokeHours - step)
   const heroAway = away(state, 'hero')
@@ -346,8 +355,7 @@ function tick(state: GameState, heroPath: WorkMovement, guestPath: Movement, man
       const summary = cancelOrder(state)
       notify(reason + (job.progress && resumable(job.action) ? ' ' + summary : ''))
     } else if (walkToWork(state, job, heroPath, stride)) {
-      const nightWork = needsTorch(state, job.target, job.action)
-      if (nightWork) lightTorch(state, job.action)
+      const nightWork = exposedAtNight(state, job.target, job.action)
       if (job.action === 'warm' && state.fireHours < .15) {
         const fuelMessage = stoke(state)
         if (fuelMessage) notify(fuelMessage)
@@ -388,7 +396,6 @@ function tick(state: GameState, heroPath: WorkMovement, guestPath: Movement, man
   } else {
     heroPath.destination = undefined
   }
-  if (night && !indoors && !isInteriorTarget(job?.target ?? '') && activity.walking && !(state.fireHours > 0 && distance(hero.position, fire) < 1.65)) lightTorch(state, job?.action)
   updateHousehold(state, step, notify)
 
   const inRoom = !heroAway && (job ? isInteriorTarget(job.target) || job.target === 'furnish' ||
@@ -453,14 +460,6 @@ function regrowForest(state: GameState) {
   // When the edge is exhausted, an old stump can also give way to a new tree.
   const sites = cleared.length ? cleared : edge.filter(({ index }) => state.trees[index] === 'stump')
   for (const { index } of sites.slice(0, 2)) state.trees[index] = 'tree'
-}
-
-function lightTorch(state: GameState, action?: ActionKey) {
-  if (state.torchHours > 0) return
-  const material = torchFuel(state, action ? getCost(action) : {})
-  if (!material) return
-  state.stock[material]--
-  state.torchHours = 3
 }
 
 let cachedDay = -1

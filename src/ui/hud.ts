@@ -25,6 +25,7 @@ import { elderCard, elderPresent } from '../systems/elder'
 import { betroth, marry, birth, canBirth, canSucceed, childAge, choosePath, heirEligible, heroAge, hire, marryChild, prioritize, requestDuty } from '../systems/dynasty'
 import { hayPerDay, damageAt, heatingHours, storageProtection, toolNames, winterWarnings } from '../systems/survival'
 import { replies, visitorName, type Reply } from '../systems/visitor'
+import { actorColor } from '../render/selection'
 import { wildlifeEvents } from '../systems/wildlife'
 import { plots, yardProps, type BuildingId, type YardProp } from '../world/map'
 import type { Scene } from '../render/scene'
@@ -232,7 +233,7 @@ export class Hud {
   private lastStatus?: string
   private notices = 0
   private indoors = false
-  selected = false
+  get selected() { return this.menu === 'family' }
   target?: string
 
   constructor(private root: HTMLElement, private callbacks: HudCallbacks, private library: SpriteLibrary) {
@@ -510,19 +511,15 @@ export class Hud {
   }
 
   heroDetails() {
-    this.select()
-    const open = this.menu === 'family'
-    this.closePanel()
-    if (!open) {
-      this.menu = 'family'
-      this.panel.scrollTop = 0
-      this.refreshPanel()
-    }
+    this.toggleMenu('family')
   }
 
-  select() {
-    this.selected = true
-    this.card.setAttribute('aria-pressed', 'true')
+  get conversation() {
+    if (this.marketView === 'merchant') return 'merchant'
+    if (!this.guest.open) return
+    const kind = this.guest.dataset.event
+    if (kind === 'visit') return 'guest'
+    if (kind === 'elder' || kind === 'spouse') return kind
   }
 
   get worldTarget() {
@@ -556,7 +553,7 @@ export class Hud {
     delete this.atmospherePreview.weather
     delete this.atmospherePreview.season
     this.lastSpeed = undefined
-    this.selected = this.weddingNaming = false
+    this.weddingNaming = false
     this.card.setAttribute('aria-pressed', 'false')
     this.debugFeast = 'christmas'
     this.toast.hidden = true
@@ -668,6 +665,8 @@ export class Hud {
     this.closeTip()
     const { title, sprite, description } = wildlifeEvents[encounter.kind]
     this.guest.dataset.event = 'wildlife'
+    const accent = actorColor(sprite)
+    this.guest.style.setProperty('--wildlife-accent', accent ? '#' + accent.toString(16) : 'transparent')
     this.guest.innerHTML = `
       <div class="panel-heading"><h2 id="visitor-title">${title}</h2></div>
       <div class="dialog-character">${portraitCard(sprite)}<div>
@@ -841,6 +840,7 @@ export class Hud {
   refreshPanel(force = false) {
     const state = this.callbacks.state()
     const currentMenu = this.menu
+    this.card.setAttribute('aria-pressed', String(this.selected))
     for (const control of this.root.querySelectorAll<HTMLButtonElement>('[data-menu]')) {
       control.setAttribute('aria-expanded', String(control.dataset.menu === currentMenu))
     }

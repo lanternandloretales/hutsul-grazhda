@@ -268,7 +268,6 @@ function decodeState(input: Record<string, unknown>): GameState {
   state.fireHours = state.fireRemoved ? 0 : number(input.fireHours)
   state.barrelWater = number(input.barrelWater ?? 0, 0, barrelCapacity)
   state.gardenWatered = flag(input.gardenWatered ?? false)
-  state.torchHours = number(input.torchHours ?? 0, 0, 3)
   const stock = record(input.stock)
   for (const good of Object.keys(goods) as Good[]) {
     if (!modern && ['mushrooms', 'apples', 'hay', 'water'].includes(good)) continue

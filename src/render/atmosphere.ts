@@ -85,6 +85,7 @@ function vignetteTexture() {
 }
 
 export class Lamp {
+  constructor(readonly diameter = 0) {}
   point = { x: 0, y: 0 }
   scale = 1
   strength = 0
@@ -95,17 +96,33 @@ export class Lamp {
     this.strength = strength
   }
 }
-const diameters = [215, 87, 114, 114, 142, 126]
+// Widths in local sprite units, before the fire art and camera scales.
+const campfireDiameter = 215 * 2.4
+export function campfireLit(state: Pick<GameState, 'fireHours' | 'fireRemoved'>) {
+  return !state.fireRemoved && state.fireHours > 0
+}
+
+function fireFalloff() {
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = 256
+  const ctx = canvas.getContext('2d')!
+  const gradient = ctx.createRadialGradient(128, 128, 0, 128, 128, 128)
+  for (const [at, alpha] of [[0, 1], [.28, .93], [.56, .68], [.8, .32], [.94, .05], [1, 0]]) {
+    gradient.addColorStop(at, 'rgba(255,255,255,' + alpha + ')')
+  }
+  ctx.fillStyle = gradient
+  ctx.fillRect(0, 0, 256, 256)
+  return new Texture({ source: new CanvasSource({ resource: canvas }) })
+}
 interface Particle { sprite: Sprite; x: number; y: number; seed: number }
 const wrap = (value: number) => value - Math.floor(value)
 
 export class Atmosphere {
   readonly hearth = new Lamp()
-  readonly torch = new Lamp()
-  readonly windows = [new Lamp(), new Lamp()]
-  readonly stations = [new Lamp(), new Lamp()]
+  readonly windows = [new Lamp(114), new Lamp(114)]
+  readonly stations = [new Lamp(142), new Lamp(126)]
   readonly chimney = new Lamp()
-  private lamps = [this.hearth, this.torch, ...this.windows, ...this.stations]
+  private lamps = [...this.windows, ...this.stations]
   readonly budget = new ParticleBudget()
   readonly back = new Container({ eventMode: 'none' })
   readonly root = new Container({ eventMode: 'none' })
@@ -135,7 +152,9 @@ export class Atmosphere {
   private motes = this.pool(this.front, this.atlas.glow, 26)
   private drift = this.pool(this.front, this.atlas.glow, 14)
   private debris = this.pool(this.fixtures, Texture.WHITE, 7)
-  private glow = Array.from({ length: 6 }, () => ({
+  private fireWash = this.stamp(this.rays, fireFalloff(), 0xe07a2b)
+  private fireCore = this.stamp(this.fixtures, this.atlas.glow, 0xffd27d)
+  private glow = this.lamps.map(() => ({
     light: this.stamp(this.rays, this.atlas.glow, 0xffffc0),
     ember: this.stamp(this.fixtures, this.atlas.glow, 0xffb15c),
   }))
@@ -164,6 +183,7 @@ export class Atmosphere {
     this.downpour = new Downpour(toWorld, this.atlas.glow, this.budget)
     this.fixtures.addChild(this.downpour.ground)
     this.root.addChild(this.shading, this.veil, this.fixtures, this.front, this.lightning.root, this.downpour.rain)
+    this.fireWash.blendMode = this.fireCore.blendMode = 'add'
     for (const { light, ember } of this.glow) light.blendMode = ember.blendMode = 'add'
   }
 
@@ -205,18 +225,25 @@ export class Atmosphere {
     this.rays.scale.set(scale)
     this.fixtures.position.copyFrom(offset)
     this.fixtures.scale.set(scale)
+    const breath = Math.sin(time * 2.6) * .7 + Math.sin(time * 6.1) * .3
+    const diameter = campfireDiameter * (1 + .018 * breath)
+    // The chopping block is almost due south of the fire on the painted slope.
+    this.light(this.fireWash, this.hearth, diameter, diameter * .98, strength * (.85 + .04 * breath))
+    this.light(this.fireCore, this.hearth, diameter * .47, diameter * .38,
+      strength * (.48 + .045 * breath + .025 * Math.sin(time * 13)))
     const lamps = this.lamps
     for (let index = 0; index < this.glow.length; index++) {
       const { light, ember } = this.glow[index]
       const flicker = .90 + Math.sin(time * 9 + index) * .06 + Math.sin(time * 17) * .035
-      const size = diameters[index]
-      const warmth = index >= 2 ? storm.peak : 0
+      const lamp = lamps[index]
+      const size = index < this.windows.length && lamp.strength === 1 ? 142 : lamp.diameter
+      const warmth = storm.peak
       light.tint = mixColor(0xffffc0, 0xffa242, warmth)
       ember.tint = mixColor(0xffb15c, 0xffa242, warmth)
-      this.light(light, lamps[index], size, size * .66, strength * flicker * .73)
-      this.light(ember, lamps[index], size * .37, size * .31, strength * flicker * (.27 + warmth * .58))
-      if (index === 2 || index === 3) {
-        const wet = this.reflections[index - 2]
+      this.light(light, lamp, size, size * .66, strength * flicker * .73)
+      this.light(ember, lamp, size * .37, size * .31, strength * flicker * (.27 + warmth * .58))
+      if (index < this.windows.length) {
+        const wet = this.reflections[index]
         const window = lamps[index]
         this.light(wet, window, 84, 30, (.21 + .036 * Math.sin(time * 24 + index)) * storm.rain * strength)
         if (wet.visible) wet.y = groundY + 13 * window.scale

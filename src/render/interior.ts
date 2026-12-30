@@ -3,7 +3,7 @@ import type { Storm } from '../core/storm'
 import type { GameState } from '../core/state'
 import { tableFoods } from '../entities/inventory'
 import { catActivity } from '../systems/animals'
-import { activeWeaving, hasGear, isFurnishingAction, loomReady, roomLevel, showCradle, type furnishingPlans, type InteriorTarget } from '../systems/interior'
+import { activeWeaving, hasGear, isFurnishingAction, loomReady, roomLevel, showCradle, furnishingPlans, type InteriorTarget } from '../systems/interior'
 import type { Point } from '../world/map'
 import { itemArt } from './itemArt'
 import type { SpriteKey } from './assetPaths'
@@ -13,10 +13,13 @@ import { presence } from './presence'
 import { away } from '../systems/market'
 
 import { doorSlot, furnishings, type Slot } from '../world/room'
+import { colors } from './feedback'
+import { actorColor, outline, SelectionLayer } from './selection'
 import { nativeFacing } from './geometry'
 
 const clickable: InteriorTarget[] = ['stove', 'bed', 'table', 'chest', 'wheel', 'loom']
-const roomTargets = [...clickable, 'elder' as const, 'spouse' as const]
+const roomTargets = [...clickable, 'elder', 'spouse', 'hero', 'cat_sleep'] as const
+const highlightedPieces = [...roomTargets, 'mysnyk', 'gear', 'cradle', 'zherdka', 'pokut', 'rug']
 const floorDepth = (baseY: number) => 10 + baseY
 const crafted = {
   craftTable: 'table_lvl1_empty', upgradeTable: 'table_lvl2_empty', upgradeBed: 'bed_lvl2',
@@ -64,13 +67,19 @@ function windows(root: Container, level: number, glow: Texture) {
 export class InteriorView {
   readonly root = new Container({ sortableChildren: true, visible: false })
   private display?: Point
+  get feet() { return this.display }
   private stride = 0
+  private readonly contacts = new Map<string, Sprite>()
+  private readonly markers: SelectionLayer
+  private readonly outlines = new Map<string, Sprite[]>()
   private readonly pieces = new Map<string, Sprite>()
 
   private glass: ReturnType<typeof windows>[]
   private warmth: Sprite
 
-  constructor(private readonly library: SpriteLibrary, glow: Texture) {
+  constructor(private readonly library: SpriteLibrary, private readonly glow: Texture) {
+    this.markers = new SelectionLayer(glow)
+    this.root.addChild(this.markers.root).zIndex = 3
     this.glass = [windows(this.root, 0, glow), windows(this.root, 1, glow)]
     this.warmth = this.root.addChild(new Sprite({ texture: glow, anchor: .5, tint: 0xff9436, blendMode: 'add', zIndex: 500 }))
     this.warmth.position.set(458, 224)
@@ -101,7 +110,8 @@ export class InteriorView {
     }
   }
 
-  render(state: GameState, width: number, height: number, target: string | undefined, festive: boolean, dt: number, moving: boolean, people = presence(state), storm?: Storm) {
+  render(state: GameState, width: number, height: number, target: string | undefined, festive: boolean, dt: number, moving: boolean, people = presence(state), storm?: Storm,
+    time = 0, hover?: string, selected = false, approach?: string, conversation?: string) {
     const job = state.hero.queue[0]
     if (job && isFurnishingAction(job.action)) this.library.get(crafted[job.action], true)
     const compact = width <= 900 || height <= 520
@@ -160,28 +170,56 @@ export class InteriorView {
       : people.sheltered ? [491, 255] : [451, 299]
     this.piece('spouse', spouseAsset(state, 'full', festive, people.season), [sx, sy, 34, 75], floorDepth(sy), people.spouse === 'room')
     this.piece('elder', elderAsset(people.season, 'idle'), [393, 235, 34, 72], floorDepth(235), people.elderInside)
-    this.piece('cat', 'cat_sleep', [458, 252, 31, 20], floorDepth(252),
+    this.piece('cat_sleep', 'cat_sleep', [458, 252, 31, 20], floorDepth(252),
       catActivity(state, people.hour, people.season === 'Зима', people.storm) === 'cat_sleep')
+
+    this.markers.clear()
+    const workTarget = job && isFurnishingAction(job.action) ? furnishingPlans[job.action].piece : job?.target
+    for (const id of highlightedPieces) {
+      const sprite = this.pieces.get(id)
+      if (!sprite) continue
+      const active = id === target || id === approach || id === conversation || workTarget === id ||
+        (id === 'hero' && (selected || moving || !!job))
+      const actor = actorColor(id)
+      if (actor) {
+        let shadow = this.contacts.get(id)
+        if (!shadow) {
+          shadow = this.root.addChild(new Sprite({ texture: this.glow, anchor: .5, tint: 0x231914, alpha: .56, zIndex: 2.9 }))
+          this.contacts.set(id, shadow)
+        }
+        shadow.visible = sprite.visible
+        shadow.position.copyFrom(id === 'hero' ? this.display : sprite)
+        shadow.setSize(sprite.width * 1.45, sprite.width * .48)
+        if (sprite.visible && (active || hover === id)) {
+          this.markers.mark(id === 'hero' ? this.display : sprite, Math.max(13 / scale, sprite.width * .62), actor, time, true, scale)
+        }
+      } else {
+        const color = active ? colors.work : hover === id ? colors.hover : undefined
+        const copies = outline(this.outlines.get(id), sprite, color, scale)
+        if (copies) this.outlines.set(id, copies)
+        if (active && sprite.visible) this.markers.mark(sprite, sprite.width * .54, colors.work, time, false, scale)
+      }
+    }
   }
 
   local(point: Point) {
     return { x: (point.x - this.root.x) / this.root.scale.x, y: (point.y - this.root.y) / this.root.scale.y }
   }
 
-  pick(point: Point) {
+  pick(point: Point, hover = false) {
     const { x, y } = this.local(point)
     const [doorX, doorY, width, height] = doorSlot
     const radius = 22 / this.root.scale.x
     if (Math.abs(x - doorX) < Math.max(radius,width / 2) && Math.abs(y - doorY + height / 2) < Math.max(radius,height / 2)) return 'door'
-    const visible = roomTargets.flatMap(id => {
+    const visible = (hover ? highlightedPieces : roomTargets).flatMap(id => {
       const piece = this.pieces.get(id)
       return piece?.visible ? [{ id, piece }] : []
     }).sort((a, b) => b.piece.zIndex - a.piece.zIndex)
     const direct = visible.find(({ piece }) =>
       Math.abs(x - piece.x) <= piece.width / 2 && y >= piece.y - piece.height && y <= piece.y)
-    if (direct) return direct.id
+    if (hover || direct) return direct?.id
     let best = radius
-    let nearest: typeof roomTargets[number] | undefined
+    let nearest: string | undefined
     for (const { id, piece } of visible) {
       const distance = Math.hypot(x - piece.x, y - (piece.y - piece.height / 2))
       if (distance < best) {

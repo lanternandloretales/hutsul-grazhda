@@ -34,7 +34,7 @@ function clearSegment(from: Point, to: Point, walkable: Walkable) {
   return true
 }
 
-export function walkPath(state: GameState, destination: Point, painted: boolean): Point[] {
+export function walkPath(state: GameState, destination: Point, painted: boolean, mode: 'exact' | 'approach' = 'exact'): Point[] {
   const origin = state.hero.position
   const ground: Walkable = point => {
     const { x, y } = point
@@ -56,7 +56,9 @@ export function walkPath(state: GameState, destination: Point, painted: boolean)
     reserve(sitePosition(state, id), isYardProp(id) ? .84 : 1.65, isYardProp(id) ? .62 : 1.2)
   }
   const walkable: Walkable = point => ground(point) && footprints.every(outside => outside(point))
-  if (walkable(origin) && walkable(destination) && clearSegment(origin, destination, walkable)) return [destination]
+  const destinationWalkable = walkable(destination)
+  if (mode === 'exact' && !destinationWalkable) return []
+  if (walkable(origin) && destinationWalkable && clearSegment(origin, destination, walkable)) return [destination]
 
   const separation = (a: Point, b: Point) => ((a.x - b.x) * (painted ? 16 / 9 : 1)) ** 2 + (a.y - b.y) ** 2
   // Existing work can leave the hero inside a footprint. Allow an exit to the nearest clear cell.
@@ -85,7 +87,6 @@ export function walkPath(state: GameState, destination: Point, painted: boolean)
   let closest = start
   let best = Infinity
   let exact = false
-  const destinationWalkable = walkable(destination)
   for (let head = 0; head < pending.length; head++) {
     const current = pending[head]
     const point = cellPoint(current)
@@ -112,6 +113,7 @@ export function walkPath(state: GameState, destination: Point, painted: boolean)
     }
   }
 
+  if (!exact && mode === 'exact') return []
   const steps = exact ? [destination] : []
   for (let index = closest; index !== start; index = previous[index]) steps.push(cellPoint(index))
   steps.push(cellPoint(start))

@@ -64,7 +64,6 @@ export interface GameState {
   barrelWater: number
   gardenWatered: boolean
   fireHours: number
-  torchHours: number
   stoveLevel: 1 | 2 | 3 | 4
   stoveHours: number
   houseLevel: 1 | 2
@@ -113,7 +112,6 @@ export function newGame(name?: string, preferred: FamilyNames = { spouse: '', da
     barrelWater: 0,
     gardenWatered: false,
     fireHours: 8,
-    torchHours: 0,
     stoveLevel: 1,
     stoveHours: 0,
     houseLevel: 1,

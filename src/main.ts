@@ -143,7 +143,7 @@ async function start(root: HTMLElement) {
     const spot = id === 'elder' ? elderPlace : id === 'guest' ? guestPlace : id === 'merchant' ? merchantPlace
       : state.dynasty.spouse.job ? sitePosition(state, state.dynasty.spouse.job.target) : sitePosition(state, 'cabin')
     if (away(state, 'hero')) hud.notify('Герой у дорозі на ярмарок.')
-    else loop.move(state, { x: spot.x + .8, y: spot.y + .4 }, true, show)
+    else loop.move(state, { x: spot.x + .8, y: spot.y + .4 }, true, show, id)
     hud.updated(state)
   }
 
@@ -213,14 +213,12 @@ async function start(root: HTMLElement) {
     }
     if (indoors && id === 'door') {
       hud.closePanel()
-      loop.moveInside(state, 'door', () => interior(false))
-      return
+      return !!loop.moveInside(state, 'door', () => interior(false))
     }
     if (id === 'furnish' || isInteriorTarget(id)) {
       if (isInteriorTarget(id) && !interiorTargetAvailable(state, id)) return
       if (!indoors) interior(true)
       if (indoors) {
-        hud.select()
         if (id === 'furnish') hud.openTarget(id)
         else {
           hud.closePanel()
@@ -228,6 +226,7 @@ async function start(root: HTMLElement) {
             hud.openTarget(id)
           })
           if (!destination) hud.notify('До цього місця немає проходу.')
+          return !!destination
         }
       }
       return
@@ -240,7 +239,6 @@ async function start(root: HTMLElement) {
       const action = siteActions(state, id)[0]
       if (['chop', 'chopGrove', 'uproot', 'forage', 'clear', 'pickMushrooms', 'pickApples'].includes(action)) return issue(id, action)
     }
-    hud.select()
     if (fromMenu) {
       if (indoors) interior(false)
       scene?.camera.focus(sitePosition(state, id))
@@ -258,7 +256,7 @@ async function start(root: HTMLElement) {
 
   function moveHero(point: Point, painted: boolean) {
     lastTap = undefined
-    if (hud.worldTarget) hud.closePanel()
+    if (hud.worldTarget || hud.selected) hud.closePanel()
     if (hasGame && indoors && !hud.dialogOpen && !state.wildlifeEncounter) {
       const destination = loop.moveInside(state, point)
       if (destination) hud.closePanel()
@@ -467,7 +465,7 @@ async function start(root: HTMLElement) {
       if (hud.showWildlifeEncounter()) autosave()
       else if (state.elder.visit === 'intro') hud.showElder()
     }
-    view.render(state, elapsed, hud.selected, hud.target, hud.eventOpen, loop.moving, hud.atmospherePreview, hud.effectiveSpeed, loop.waypoint)
+    view.render(state, elapsed, hud.selected, hud.target, hud.eventOpen, loop.moving, hud.atmospherePreview, hud.effectiveSpeed, loop.routeFor(state, indoors), hud.conversation)
     hud.positionOverlay(view, state)
     const preview = hud.atmospherePreview
     const activity = loop.activity

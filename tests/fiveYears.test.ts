@@ -189,7 +189,10 @@ it('runs every minute from 1 April 1841 to 1 April 1846', () => {
   expect(rows).toHaveLength(21)
   expect(milestones).toMatchObject({kuren:1,roof:1,cellarFinish:1,buildWoodshed:1,buildCarpentry:2,buildKomora:2,
     buyHen:2,buySheep:2,marriage:2,upgradeHouse:3,spin:3,weave:3,makeCheese:3,birth:4,fortress:5})
-  expect(Math.max(...rows.map(r=>r.money))).toBeLessThan(1000)
+  // Without automatic nighttime fuel use the farm buys fewer logs. Keep the
+  // early-game ceiling and pin the new peak of this seeded five-year replay.
+  expect(Math.max(...rows.slice(0,12).map(r=>r.money))).toBeLessThan(1000)
+  expect(Math.max(...rows.map(r=>r.money))).toBe(1576.25)
   expect(Math.max(...rows.slice(4).map(r=>r.food))).toBeLessThan(50)
   expect(rows.filter(r=>r.date.includes('березня')).every(r=>r.wood>0)).toBe(true)
   expect(unfed).toBe(0)
