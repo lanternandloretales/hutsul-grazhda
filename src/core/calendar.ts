@@ -28,7 +28,7 @@ export function seasonAt(hours: number): Season {
 
 export function porciniSeasonAt(hours: number) {
   const month = monthDay(hours).getUTCMonth()
-  return month >= 7 && month <= 9
+  return month >= 4 && month <= 10
 }
 
 const holidays: Record<number, string> = {

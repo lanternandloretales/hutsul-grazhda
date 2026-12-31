@@ -34,8 +34,7 @@ function clearSegment(from: Point, to: Point, walkable: Walkable) {
   return true
 }
 
-export function walkPath(state: GameState, destination: Point, painted: boolean, mode: 'exact' | 'approach' = 'exact'): Point[] {
-  const origin = state.hero.position
+export function yardGeometry(state: GameState, painted = true) {
   const ground: Walkable = point => {
     const { x, y } = point
     const north = painted ? Math.min(11, 5.5 + Math.max(0, x - 22) * .55) : spacing
@@ -43,10 +42,18 @@ export function walkPath(state: GameState, destination: Point, painted: boolean,
     if (state.buildings.bridge && Math.abs(y - bridgeRow) <= .48) return true
     return painted ? !paintedWater(point) : Math.abs(x - riverX(y)) > 1.5
   }
-  const footprints: Walkable[] = []
+  const footprints: ((a: Point, b: Point) => boolean)[] = []
+  // Closest point on the segment after normalizing the ellipse to a unit circle.
   const reserve = (center: Point, width: number, depth: number) => {
-    footprints.push(point => ((point.x - center.x) / width) ** 2 + ((point.y - center.y) / depth) ** 2 >= 1)
+    footprints.push((a,b) => {
+      const x = (a.x-center.x)/width, y = (a.y-center.y)/depth
+      const dx = (b.x-a.x)/width, dy = (b.y-a.y)/depth
+      const t = Math.max(0, Math.min(1, -(x*dx+y*dy)/(dx*dx+dy*dy || 1)))
+      return (x+t*dx)**2 + (y+t*dy)**2 >= 1
+    })
   }
+  for (const plot of plots) if (plot.use === 'garden' && state.plots[plot.id].stage !== 'empty')
+    reserve(plot, 1.16, .87)
   if (!state.fireRemoved) reserve(fire, .75, .64)
   const cabin = state.plots.cabin.stage
   if (state.camp !== 'packed') reserve(tent, 1.45, 1.1)
@@ -55,16 +62,22 @@ export function walkPath(state: GameState, destination: Point, painted: boolean,
     if (!state.buildings[id] || id === 'bridge') continue
     reserve(sitePosition(state, id), isYardProp(id) ? .84 : 1.65, isYardProp(id) ? .62 : 1.2)
   }
-  const walkable: Walkable = point => ground(point) && footprints.every(outside => outside(point))
+  const clear = (a: Point, b = a) => ground(a) && ground(b) &&
+    footprints.every(outside => outside(a,b)) && (a === b || clearSegment(a,b,ground))
+  return { clear, ground, footprints }
+}
+
+export function walkPath(state: GameState, destination: Point, painted: boolean, mode: 'exact' | 'approach' = 'exact', origin = state.hero.position): Point[] {
+  const { clear: walkable, ground, footprints } = yardGeometry(state, painted)
   const destinationWalkable = walkable(destination)
   if (mode === 'exact' && !destinationWalkable) return []
-  if (walkable(origin) && destinationWalkable && clearSegment(origin, destination, walkable)) return [destination]
+  if (walkable(origin) && destinationWalkable && walkable(origin, destination)) return [destination]
 
   const separation = (a: Point, b: Point) => ((a.x - b.x) * (painted ? 16 / 9 : 1)) ** 2 + (a.y - b.y) ** 2
   // Existing work can leave the hero inside a footprint. Allow an exit to the nearest clear cell.
-  const exitFootprints = footprints.filter(outside => outside(origin))
+  const exitFootprints = footprints.filter(outside => outside(origin,origin))
   const onGround = ground(origin)
-  const canExit: Walkable = point => (!onGround || ground(point)) && exitFootprints.every(outside => outside(point))
+  const canExit: Walkable = point => (!onGround || ground(point)) && exitFootprints.every(outside => outside(origin,point))
   let start = -1
   let startDistance = Infinity
   const column = Math.round(origin.x / spacing) - 1
@@ -81,6 +94,19 @@ export function walkPath(state: GameState, destination: Point, painted: boolean,
   }
   if (start < 0) return []
 
+  // Aim for a reachable working edge instead of flooding the whole map for a blocked centre.
+  if (!destinationWalkable) {
+    for (let radius = .25; radius <= 4; radius += .25) {
+      const candidates = Array.from({length:16}, (_, i) => ({
+        x: destination.x + radius * Math.sin(i * Math.PI / 8),
+        y: destination.y + radius * Math.cos(i * Math.PI / 8),
+      })).filter(p => walkable(p))
+      if (!candidates.length) continue
+      destination = candidates.sort((a,b) => separation(a,origin)-separation(b,origin))[0]
+      break
+    }
+  }
+  const validEnd = walkable(destination)
   const previous = new Int16Array(columns ** 2).fill(-1)
   previous[start] = start
   const pending = [start]
@@ -91,7 +117,7 @@ export function walkPath(state: GameState, destination: Point, painted: boolean,
     const current = pending[head]
     const point = cellPoint(current)
     const gap = separation(point, destination)
-    if (destinationWalkable && gap < 1 && clearSegment(point, destination, walkable)) {
+    if (validEnd && gap < 1 && walkable(point, destination)) {
       closest = current
       exact = true
       break
@@ -107,7 +133,7 @@ export function walkPath(state: GameState, destination: Point, painted: boolean,
       const neighbor = cellIndex(x + dx, y + dy)
       if (previous[neighbor] >= 0) continue
       const next = cellPoint(neighbor)
-      if (!walkable(next) || !clearSegment(point, next, walkable)) continue
+      if (!walkable(point, next)) continue
       previous[neighbor] = current
       pending.push(neighbor)
     }
@@ -122,7 +148,7 @@ export function walkPath(state: GameState, destination: Point, painted: boolean,
   let point = origin
   for (let i = 0; i < steps.length;) {
     let next = steps.length - 1
-    while (next > i && !clearSegment(point, steps[next], walkable)) next--
+    while (next > i && !walkable(point, steps[next])) next--
     point = steps[next]
     path.push(point)
     i = next + 1

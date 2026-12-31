@@ -1,18 +1,28 @@
 import { Assets, Container, Graphics, RenderTexture, Sprite, Text, type Texture, type WebGLRenderer } from 'pixi.js'
-import { seasonAt, type Season } from '../core/calendar'
+import { type Season } from '../core/calendar'
 import type { GameState } from '../core/state'
 import { boulders, bridgeRow, buildingSites, forest as forestPoint, home, mapSize, meadow as meadowPoint, mushrooms, orchard, project, riverX, trees, plots, bushes, tent, fire, distance, yardPropSlots, type Point } from '../world/map'
 import { pine, poly, rock, shadow } from './art'
 import { terrainPaths } from './assetPaths'
 import { SlopeFilter } from './slopeFilter'
 
-export async function loadSlope(season: Season) {
-  const path = `./assets/${terrainPaths[season]}`
+const fallbacks = new Set<Season>()
+export function terrainURL(season: Season) {
+  const path = './assets/' + terrainPaths[season]
+  return import.meta.env.VITE_PAGES_WEBP === 'true' && !fallbacks.has(season) ? path.replace(/\.png$/,'.webp') : path
+}
+
+export async function loadSlope(season: Season): Promise<Texture | undefined> {
+  const path = terrainURL(season)
   const url = new URL(path, document.baseURI)
   let texture: Texture
   try {
     texture = await Assets.load<Texture>({ src: path, data: { resolution: 1 } })
   } catch (error) {
+    if (path.endsWith('.webp')) {
+      fallbacks.add(season)
+      return loadSlope(season)
+    }
     console.error(`Не вдалося завантажити карту: ${url.href}`, error)
     const response = await fetch(url, { method: 'HEAD' }).catch(() => undefined)
     if (response?.status === 404 || response?.status === 410) return undefined
@@ -31,129 +41,76 @@ export function checkSlopeSize(texture: Texture, limit: number) {
   }
 }
 
-interface SlopeLayer {
-  sprite: Sprite
-  original: Texture
-  season: Season
-  baked?: RenderTexture
-  bakedSource?: Texture
-  contrast?: number
-  sharpness?: number
-  footprints?: string
-}
-
+// A single GPU target survives season changes. Only settings and season
+// changes rebake the map. Construction updates the independent ground cover.
 export class SeasonalSlope {
-  private base: SlopeLayer
-  private incoming: SlopeLayer
-  private ready = new Map<Season, Texture>()
-  private warming = new Set<Season>()
-  private retryAt = new Map<Season, number>()
-  private fade = 1
   private filter = new SlopeFilter()
-  private bakeSprite = new Sprite({ eventMode: 'none', filters: [this.filter] })
+  private source = new Sprite({ eventMode: 'none', filters: [this.filter] })
   readonly bakeRoot = new Container({ eventMode: 'none' })
+  private baked: RenderTexture
+  private desired: Season
+  private loading = false
+  private retry = 0
+  private grade = ''
+  private footprints = ''
 
-  constructor(private ground: Container, private size: { width: number; height: number }, public season: Season, texture: Texture,
+  constructor(ground: Container, private size: { width: number; height: number }, public season: Season, texture: Texture,
     private renderer: WebGLRenderer, private textureLimit: number, private prepareTrees: (season: Season) => Promise<unknown>,
     private prepareDetail: (season: Season, state: GameState, footprints: string) => void) {
-    this.ready.set(season, texture)
-    this.base = { original: texture, season, sprite: new Sprite({ texture, eventMode: 'none' }) }
-    this.incoming = { original: texture, season, sprite: new Sprite({ texture, eventMode: 'none', visible: false }) }
-    this.bakeRoot.addChild(this.bakeSprite)
-    ground.addChild(this.base.sprite, this.incoming.sprite)
+    this.desired = season
+    this.source.texture = texture
+    this.bakeRoot.addChild(this.source)
+    this.baked = RenderTexture.create({ ...size, resolution: renderer.resolution > 1.1 ? .75 : 1, antialias: false, autoGenerateMipmaps: true })
+    const display = ground.addChild(new Sprite({ texture: this.baked, eventMode: 'none' }))
+    display.setSize(size.width, size.height)
   }
 
   reset(season: Season) {
-    this.fade = 1
-    this.incoming.sprite.visible = false
-    this.base.sprite.alpha = 1
-    this.season = season
-    this.base.sprite.visible = false
+    this.desired = season
+    this.retry = 0
   }
 
-  update(requested: Season, dt: number, state: GameState, footprints: string) {
-    const next = requested === seasonAt(state.hours) ? seasonAt(state.hours + 4) : requested
-    for (const season of [requested, next]) {
-      if (this.warming.has(season) || this.ready.has(season) || (this.retryAt.get(season) ?? 0) > performance.now()) continue
-      this.warming.add(season)
-      void Promise.all([loadSlope(season), this.prepareTrees(season)]).then(([texture]) => {
-        if (!texture) throw Error('Карта недоступна')
-        checkSlopeSize(texture, this.textureLimit)
-        this.ready.set(season, texture)
-        this.retryAt.delete(season)
-      }).catch(error => {
-        this.retryAt.set(season, performance.now() + 30000)
-        console.error('Не вдалося змінити сезон схилу.', error)
-      }).finally(() => this.warming.delete(season))
-    }
-    if (this.fade < 1) {
-      this.fade = Math.min(1, this.fade + dt)
-      this.incoming.sprite.alpha = this.fade * this.fade * (3 - 2 * this.fade)
-      if (this.fade === 1) {
-        const previous = this.base
-        this.base = this.incoming
-        this.incoming = previous
-        this.incoming.sprite.visible = false
-        this.ground.swapChildren(this.base.sprite, this.incoming.sprite)
+  private async swap(season: Season) {
+    this.loading = true
+    try {
+      await this.prepareTrees(season)
+      if (season !== this.desired) return
+      const texture = await loadSlope(season)
+      if (!texture) throw Error('Карта недоступна')
+      if (season !== this.desired) {
+        await Assets.unload(terrainURL(season))
+        return
       }
-    }
-    const texture = this.ready.get(requested)
-    if (!this.base.sprite.visible && (texture || !this.warming.has(requested))) {
-      if (texture) {
-        this.base.original = texture
-        this.base.season = requested
-      }
-      this.season = requested
-      this.base.sprite.visible = true
-    }
-    if (this.fade === 1 && texture && this.base.season !== requested) {
-      this.incoming.original = texture
-      this.incoming.season = requested
-      this.incoming.sprite.alpha = this.fade = 0
-      this.incoming.sprite.visible = true
-      this.season = requested
-    }
-    this.updateLayer(this.base, state, footprints)
-    if (this.incoming.sprite.visible) this.updateLayer(this.incoming, state, footprints)
-    else {
-      const spare = this.incoming
-      if (spare.baked) {
-        spare.sprite.texture = this.base.original
-        spare.original = this.base.original
-        spare.baked.destroy(true)
-        spare.baked = spare.bakedSource = undefined
-      }
-      for (const season of this.ready.keys()) {
-        if (season === this.base.season || season === requested || season === next) continue
-        this.ready.delete(season)
-        this.warming.add(season)
-        void Assets.unload('./assets/' + terrainPaths[season]).finally(() => this.warming.delete(season))
-      }
+      checkSlopeSize(texture, this.textureLimit)
+      const previous = this.season
+      this.source.texture = texture
+      this.season = season
+      this.grade = ''
+      await Assets.unload(terrainURL(previous))
+    } catch (error) {
+      this.retry = performance.now() + 30000
+      console.error('Не вдалося змінити сезон схилу.', error)
+    } finally {
+      this.loading = false
     }
   }
 
-  private updateLayer(layer: SlopeLayer, state: GameState, footprints: string) {
-    const { original, sprite } = layer
+  update(requested: Season, state: GameState, footprints: string) {
+    this.desired = requested
+    if (requested !== this.season && !this.loading && performance.now() >= this.retry) void this.swap(requested)
     const { contrast, sharpness } = state.settings
-    if (layer.bakedSource === original && layer.contrast === contrast &&
-      layer.sharpness === sharpness && layer.footprints === footprints) return
-
-    // The filter samples only the slope sprite. World-aligned detail and clutter are
-    // composited afterward, so the static ground costs one draw outside a crossfade.
-    layer.baked ??= RenderTexture.create({ ...this.size, resolution: 1, antialias: false, autoGenerateMipmaps: true })
+    const grade = this.season + ':' + contrast + ':' + sharpness
+    if (this.grade !== grade || this.footprints !== footprints) {
+      this.prepareDetail(this.season, state, footprints)
+      this.footprints = footprints
+    }
+    if (this.grade === grade) return
     this.filter.update(contrast, sharpness)
-    this.bakeSprite.texture = original
-    this.bakeSprite.setSize(this.size.width, this.size.height)
-    this.prepareDetail(layer.season, state, footprints)
-    this.renderer.render({ container: this.bakeRoot, target: layer.baked, clearColor: [0, 0, 0, 0] })
-    layer.baked.source.updateMipmaps()
-    // Re-upload from the decoded source only when a setting or footprint changes.
-    original.source.unload()
-    layer.bakedSource = original
-    layer.contrast = contrast
-    layer.sharpness = sharpness
-    layer.footprints = footprints
-    sprite.texture = layer.baked
+    this.source.setSize(this.size.width, this.size.height)
+    this.renderer.render({ container: this.bakeRoot, target: this.baked, clearColor: [0, 0, 0, 0] })
+    this.baked.source.updateMipmaps()
+    this.source.texture.source.unload()
+    this.grade = grade
   }
 }
 

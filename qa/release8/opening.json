@@ -1,0 +1,182 @@
+[
+  {
+    "action": "chop",
+    "hour": 1.68
+  },
+  {
+    "action": "chop",
+    "hour": 4.1
+  },
+  {
+    "action": "kurenFrame",
+    "hour": 7.7
+  },
+  {
+    "action": "kuren",
+    "hour": 10.67
+  },
+  {
+    "action": "drawWater",
+    "hour": 12.27
+  },
+  {
+    "action": "sleep",
+    "hour": 20.42
+  },
+  {
+    "action": "fuel",
+    "hour": 20.98
+  },
+  {
+    "action": "cookKulesha",
+    "hour": 21.48
+  },
+  {
+    "action": "eat",
+    "hour": 21.83
+  },
+  {
+    "action": "chop",
+    "hour": 24.15
+  },
+  {
+    "action": "buildChopping",
+    "hour": 26.1
+  },
+  {
+    "action": "clear",
+    "hour": 28
+  },
+  {
+    "action": "till",
+    "hour": 30
+  },
+  {
+    "action": "eat",
+    "hour": 30.35
+  },
+  {
+    "action": "sow",
+    "hour": 31.35
+  },
+  {
+    "action": "forage",
+    "hour": 33.35
+  },
+  {
+    "action": "forage",
+    "hour": 34.58
+  },
+  {
+    "action": "forage",
+    "hour": 37.1
+  },
+  {
+    "action": "sleep",
+    "hour": 45.15
+  },
+  {
+    "action": "harvest",
+    "hour": 47.57
+  },
+  {
+    "action": "plantApple",
+    "hour": 49.72
+  },
+  {
+    "action": "hutSite",
+    "hour": 53.32
+  },
+  {
+    "action": "fuel",
+    "hour": 54.4
+  },
+  {
+    "action": "cookKulesha",
+    "hour": 54.9
+  },
+  {
+    "action": "eat",
+    "hour": 55.25
+  },
+  {
+    "action": "chop",
+    "hour": 57.35
+  },
+  {
+    "action": "hutFooting",
+    "hour": 65
+  },
+  {
+    "action": "sleep",
+    "hour": 73.1
+  },
+  {
+    "action": "eat",
+    "hour": 73.45
+  },
+  {
+    "action": "gatherStone",
+    "hour": 78.4
+  },
+  {
+    "action": "sleep",
+    "hour": 86.55
+  },
+  {
+    "action": "sleep",
+    "hour": 93.55
+  },
+  {
+    "action": "foundation",
+    "hour": 103.22
+  },
+  {
+    "action": "drawWater",
+    "hour": 104.6
+  },
+  {
+    "action": "fuel",
+    "hour": 105.92
+  },
+  {
+    "action": "cookKulesha",
+    "hour": 106.42
+  },
+  {
+    "action": "eat",
+    "hour": 106.77
+  },
+  {
+    "action": "chop",
+    "hour": 108.67
+  },
+  {
+    "action": "eat",
+    "hour": 109.02
+  },
+  {
+    "action": "sleep",
+    "hour": 116.8
+  },
+  {
+    "action": "walls",
+    "hour": 131.35
+  },
+  {
+    "action": "sleep",
+    "hour": 139.45
+  },
+  {
+    "action": "fuel",
+    "hour": 140.02
+  },
+  {
+    "action": "cookKulesha",
+    "hour": 140.52
+  },
+  {
+    "action": "eat",
+    "hour": 140.87
+  }
+]

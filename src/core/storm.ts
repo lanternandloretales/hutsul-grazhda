@@ -21,6 +21,7 @@ export class Storm {
   mist = 0
   gust = 0
   wind = 0
+  thunderDelay = Infinity
   strike = false
   close = false
   remote = false
@@ -64,6 +65,7 @@ export class Storm {
       this.remote = p < .18
       this.close = !this.remote && Math.random() < .35
       this.strike = this.announced = true
+      this.thunderDelay = this.close ? 1 : 3
       this.origin = .16 + Math.random() * .68
       this.duration = .11 + Math.random() * .05
       this.age = 0

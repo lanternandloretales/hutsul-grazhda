@@ -1,15 +1,18 @@
+import { durationText, signed } from './uk'
 import { calendar, seasonAt, seasonKey, secondsPerDay } from './calendar'
 import { barrelCapacity, peakStorm, stormProgress, weatherAt } from './weather'
 import { writeChronicle } from './chronicle'
 import type { GameState, Speed } from './state'
 import { actions, blocked, food, resumable, exposedAtNight, sitePosition, type ActionKey } from '../systems/actions'
+import { afterRain, rainOnGarden } from '../systems/garden'
+import { cookingPace, stoveBenefit } from '../systems/hearth'
 import { finish, stoke } from '../systems/homestead'
-import { distance, entrance, fire, guestPlace, mapSize, route, trees, type Point } from '../world/map'
+import { distance, entrance, fire, guestPlace, mapSize, trees, type Point } from '../world/map'
 import { approaches, doorSlot, furnishings, roomPath, roomWalkable, type RoomTarget } from '../world/room'
 import { walkPath } from '../world/navigation'
 import type { Order } from '../entities/person'
 import { goods, type Good, type Meal } from '../entities/inventory'
-import { isNight, livestockOffers } from '../systems/animals'
+import { catActivity, isNight, livestockOffers } from '../systems/animals'
 import { construction, hasInterior } from '../systems/construction'
 import { isInteriorTarget } from '../systems/interior'
 import { wildlifeEncounterAtHour, wildlifeEvents } from '../systems/wildlife'
@@ -23,7 +26,7 @@ import { rankPace, traitPair, traits } from '../entities/dynasty'
 
 const step = 1 / 60
 const clamp = (value: number) => Math.min(100, Math.max(0, value))
-const axeWork = ['chop', 'chopGrove', 'uproot', 'split']
+const axeWork = ['chop', 'chopGrove', 'uproot']
 type Notice = (message: string) => void
 interface Activity { walking: boolean; working?: ActionKey }
 
@@ -47,7 +50,7 @@ export function cancelOrder(state: GameState, index = 0) {
   if (job?.progress && resumable(job.action)) {
     const { target, action, progress } = job
     state.pausedWork.push({ target, action, progress })
-    return actions[action].name + ' · збережено ' + Math.floor(progress / actions[action].hours * 100) + '%'
+    return actions[action].name + '. Збережено ' + Math.floor(progress / actions[action].hours * 100) + '%'
   }
   if (job?.sleepStart) return sleepSummary(state, job)
   return 'Завдання скасовано.'
@@ -56,8 +59,7 @@ export function cancelOrder(state: GameState, index = 0) {
 function sleepSummary(state: GameState, job: Order) {
   const { rest, warmth } = state.hero.needs
   const start = job.sleepStart!
-  return 'Сон · ' + Math.round(job.progress * 60) + ' хв · Бадьорість +' + Math.round(rest - start.rest)
-    + '% · Тепло +' + Math.round(warmth - start.warmth) + '%'
+  return 'Сон тривав ' + durationText(job.progress) + '. Бадьорість ' + signed(rest - start.rest) + '%, тепло ' + signed(warmth - start.warmth) + '%'
 }
 
 function interrupt(state: GameState, notify: Notice) {
@@ -72,12 +74,12 @@ export function order(state: GameState, target: string, action: ActionKey, notif
   const queue = state.hero.queue
   const same = (job: Pick<Order, 'target' | 'action'>) => job.action === action && job.target === target
   const wakesHero = queue[0]?.action === 'sleep' && action !== 'sleep'
-  const duplicate = action === 'split' || action === 'fuel' ? -1 : queue.findIndex(same)
+  const duplicate = action === 'fuel' ? -1 : queue.findIndex(same)
   if (!wakesHero && duplicate >= 0) {
     if (!state.speed) { resume(state); return }
     return 'Цей наказ уже в черзі.'
   }
-  if (!wakesHero && queue.length >= 12) return 'Черга заповнена.'
+  if (!wakesHero && queue.length >= 3) return 'У черзі вже три справи. Завершіть або скасуйте одну.'
   const paused = state.pausedWork.findIndex(same)
   const job: Order = duplicate >= 0 ? queue.splice(duplicate, 1)[0] : {
     action, target, automatic: false,
@@ -111,9 +113,14 @@ function walkToWork(state: GameState, job: Order, movement: WorkMovement, stride
   if (movement.job !== job || movement.destination !== target) {
     movement.job = job
     movement.destination = target
-    const approach = job.action === 'chop' || job.action === 'chopGrove' || job.action === 'uproot' || job.action === 'split' && job.target !== 'fire'
+    const approach = job.action === 'chop' || job.action === 'chopGrove' || job.action === 'uproot'
       || job.action === 'repairSite' || Object.hasOwn(construction, job.action)
-    const destination = job.target === 'fire' ? { x: fire.x + .9, y: fire.y + .35 }
+    const destination = job.target.startsWith('garden') ? { x: target.x, y: target.y + 1 }
+      : job.target === 'well' ? { x: target.x - 1.35, y: target.y + .95 }
+      : job.target === 'tent' ? { x: target.x + 1, y: target.y + .96 }
+      : job.target === 'chopping' ? { x: target.x + .89, y: target.y + .18 }
+      : Object.hasOwn(state.buildings, job.target) && job.target !== 'bridge' ? { x: target.x, y: target.y + 1.28 }
+      : job.target === 'fire' ? { x: fire.x + .9, y: fire.y + .35 }
       : job.target === 'cabin' ? { x: target.x + .6, y: target.y + 2.1 } : approach ? {
       x: target.x + (position.x < target.x ? -.65 : .65),
       y: target.y + .28,
@@ -123,10 +130,10 @@ function walkToWork(state: GameState, job: Order, movement: WorkMovement, stride
   return followPath(position, movement.path, stride)
 }
 
-function walk(position: Point, destination: Point, movement: Movement, stride: number): boolean {
+function walk(state: GameState, position: Point, destination: Point, movement: Movement, stride: number): boolean {
   if (movement.destination !== destination) {
     movement.destination = destination
-    movement.path = route(position, destination)
+    movement.path = walkPath(state, destination, true, 'approach', position)
   }
   return followPath(position, movement.path, stride)
 }
@@ -289,10 +296,10 @@ function tick(state: GameState, heroPath: WorkMovement, guestPath: Movement, man
         if (!attack) state.community.wildlifeSeason = season
         state.wildlifeEncounter = encounter
         state.community.lastStoryAt = state.hours
-      } else if (attack) notify(wildlifeEvents[encounter.kind].title + ' · втрачено ' + livestockOffers[encounter.lost].resident.toLowerCase())
+      } else if (attack) notify(wildlifeEvents[encounter.kind].title + ', втрачено ' + livestockOffers[encounter.lost].resident.toLowerCase())
       if (encounter.kind === 'wolvesRepelled') writeChronicle(state, wildlifeEvents.wolvesRepelled.description)
       if ('lost' in encounter) writeChronicle(state,
-        `${wildlifeEvents[encounter.kind].title} · втрачено ${livestockOffers[encounter.lost].resident.toLowerCase()}.`)
+        `${wildlifeEvents[encounter.kind].title}, втрачено ${livestockOffers[encounter.lost].resident.toLowerCase()}.`)
     }
     if (currentHour === 0 && seasonAt(previousTime) !== seasonAt(state.hours)) regrowForest(state)
     if (currentHour === 8) updateCommunity(state, notify)
@@ -319,8 +326,10 @@ function tick(state: GameState, heroPath: WorkMovement, guestPath: Movement, man
       onQuench?.()
       notify('Злива загасила багаття. Після грози його можна розпалити знову.')
     }
-    const garden = state.plots.garden
-    if (garden.stage === 'sown' || garden.stage === 'tilled') state.gardenWatered = true
+  }
+  if (weather === 'rain' || weather === 'storm') {
+    rainOnGarden(state)
+    if (currentHour !== previousHour) afterRain(state)
   }
   if (state.buildings.barrel && (downpour || weather === 'rain')) {
     state.barrelWater = Math.min(barrelCapacity, state.barrelWater + step * (downpour ? 24 : 3))
@@ -328,7 +337,7 @@ function tick(state: GameState, heroPath: WorkMovement, guestPath: Movement, man
   const fireWasLit = state.fireHours > 0
   state.fireHours = Math.max(0, state.fireHours - step)
   if (state.fireHours < 1e-8) state.fireHours = 0
-  if (fireWasLit && state.fireHours === 0) notify('Вогнище згасло. Підкиньте дров, щоб розпалити його.')
+  if (fireWasLit && state.fireHours === 0) notify('Вогнище згасло. Підкладіть трохи дерева.')
   state.stoveHours = Math.max(0, state.stoveHours - step)
   state.survival.forgeHours = Math.max(0, state.survival.forgeHours - step)
   state.survival.smokeHours = Math.max(0, state.survival.smokeHours - step)
@@ -353,10 +362,13 @@ function tick(state: GameState, heroPath: WorkMovement, guestPath: Movement, man
     const reason = blocked(state, job.target, job.action, job.meal)
     if (reason) {
       const summary = cancelOrder(state)
-      notify(reason + (job.progress && resumable(job.action) ? ' ' + summary : ''))
+      notify('Зупинено «' + actions[job.action].name + '». ' + reason + (job.progress && resumable(job.action) ? ' ' + summary : ''))
     } else if (walkToWork(state, job, heroPath, stride)) {
       const nightWork = exposedAtNight(state, job.target, job.action)
-      if (job.action === 'warm' && state.fireHours < .15) {
+      if (job.action === 'warm' && job.target === 'stove' && state.stoveHours < .15) {
+        if (state.stock.wood) finish(state,'stove','lightStove')
+      }
+      if (job.action === 'warm' && job.target === 'fire' && state.fireHours < .15) {
         const fuelMessage = stoke(state)
         if (fuelMessage) notify(fuelMessage)
       }
@@ -368,7 +380,7 @@ function tick(state: GameState, heroPath: WorkMovement, guestPath: Movement, man
       const trained = usingAxe || Object.hasOwn(construction, job.action)
       const pace = trained ? rankPace(state.dynasty.heroPractice) *
         heroTraits.reduce((rate, trait) => rate * traits[trait].pace, 1) : 1
-      job.progress += step * skillPace(state.dynasty.skills, job.action) * pace * (usingAxe ? toolRates[state.survival.toolQuality] : 1)
+      job.progress += step * cookingPace(state, job.target, job.action) * skillPace(state.dynasty.skills, job.action) * pace * (usingAxe ? toolRates[state.survival.toolQuality] : 1)
       if (job.progress + 1e-8 >= actions[job.action].hours) {
         const previousStock = { ...state.stock }
         const finished = finish(state, job.target, job.action, job.meal)
@@ -379,18 +391,18 @@ function tick(state: GameState, heroPath: WorkMovement, guestPath: Movement, man
           if (state.survival.toolWear >= [0, 12, 10, 24][state.survival.toolQuality]) {
             state.survival.toolQuality = state.survival.toolQuality === 3 ? 2 : state.survival.toolQuality === 2 ? 1 : 0
             state.survival.toolWear = 0
-            notify('Сокира затупилася. Її можна нагострити на колоді для рубання.')
+            notify('Сокира затупилася. Для гостріння потрібні колода й камінь.')
           }
         }
         onFinish?.(job.action)
         const gathered = (Object.keys(goods) as Good[]).filter(key => state.stock[key] > previousStock[key])
           .map(key => `+${state.stock[key] - previousStock[key]} ${goods[key]}`).join(', ')
         hero.queue.shift()
-        const risky = nightWork && ['chop', 'chopGrove', 'uproot', 'split', 'rafters', 'roof'].includes(job.action)
+        const risky = nightWork && ['chop', 'chopGrove', 'uproot', 'rafters', 'roof'].includes(job.action)
         if (risky && Math.round(state.hours * 60) % 7 === 0) {
           hero.needs.health -= 8
-          notify(`${hero.name} забився за нічною роботою.${gathered ? ` ${gathered}` : ''}`)
-        } else if (!sleeping) notify(finished ?? (gathered || `Виконано · ${actions[job.action].name}`))
+          notify(`${hero.name} зазнає травми за нічною роботою.${gathered ? ` ${gathered}` : ''}`)
+        } else if (!sleeping) notify(finished ?? (gathered || `Готово! ${actions[job.action].name}`))
       }
     } else activity.walking = true
   } else {
@@ -407,14 +419,18 @@ function tick(state: GameState, heroPath: WorkMovement, guestPath: Movement, man
   const previous = { ...needs }
   needs.satiety = clamp(needs.satiety - (sleeping ? .75 : labor ? 2.6 : 1.45) * step)
   const fatigue = labor && craftFor(job.action) === 'axe' ? 5 * (1 - .07 * tier(state.dynasty.skills.axe)) : 5
-  needs.rest = clamp(needs.rest + (sleeping ? 12 : resting ? 5 : labor ? -fatigue : -1.875) * step)
+  const purring = nearStove && catActivity(state) === 'cat_sleep'
+  const comfort = nearStove ? stoveBenefit(state).rest + (purring ? 2 : 0) : 0
+  needs.rest = clamp(needs.rest + (sleeping ? 12 + comfort : purring && !activity.working && !activity.walking ? 1 : resting ? 5 : labor ? -fatigue : -1.875) * step)
   const cold = (night ? 8 : 3) + calendarSeasonCold(state.hours)
   const heat = nearFire ? 20 : nearStove ? 20 + state.stoveLevel * 2 - damageAt(state, 'cabin') * 3 : 0
   const sleepHeat = inRoom ? (nearStove ? 14 : 8) : state.camp === 'kuren' ? 7 : 3
   const covered = activity.working && (job.target === 'forge' && state.buildings.forge ||
     job.target === 'smokehouse' && state.buildings.smokehouse >= 3 || job.target === 'carpentry' && state.buildings.carpentry)
   const soaking = downpour && !heroAway && !covered
-  const exposure = inRoom ? cold * .2 : cold + (soaking ? activity.working ? 10 : 6 : precipitation ? 3 : 0)
+  if (nearFire || nearStove) state.damp = false
+  else if (soaking && !inRoom) state.damp = true
+  const exposure = (state.damp ? 1 : 0) + (inRoom ? cold * .2 : cold + (soaking ? activity.working ? 10 : 6 : precipitation ? 3 : 0))
   needs.warmth = clamp(needs.warmth + (sleeping ? sleepHeat : heat - exposure) * step)
   const hardship = Math.min(needs.satiety, needs.warmth, needs.rest) < 20
   const vigor = heroTraits.reduce((sum, trait) => sum + traits[trait].vigor, 0)
@@ -422,8 +438,8 @@ function tick(state: GameState, heroPath: WorkMovement, guestPath: Movement, man
     needs.satiety > 50 && !labor && activity.working !== 'heal' ? .7 : 0) * step)
   if (sleeping && job !== hero.queue[0]) notify(sleepSummary(state, job))
   if (!heroAway) {
-    for (const [key, warning] of [['warmth', 'Холод · зігрійтеся біля ватри'], ['satiety', 'Голод · поїжте з торби'],
-      ['rest', 'Виснаження · час поспати']] as const) {
+    for (const [key, warning] of [['warmth', 'Змерзли. Час зігрітися'], ['satiety', 'Час попоїсти'],
+      ['rest', 'Сили вичерпуються. Час поспати']] as const) {
       if (previous[key] >= 20 && needs[key] < 20) notify(warning + '. Нижче 20% падає здоров’я.')
     }
   }
@@ -440,15 +456,15 @@ function tick(state: GameState, heroPath: WorkMovement, guestPath: Movement, man
     heroPath.destination = undefined
     Object.assign(needs, { health: 45, rest: 45, warmth: 60, satiety: Math.max(28, needs.satiety) })
     state.honor = Math.max(-100, state.honor - 1)
-    notify(`${hero.name} знесилився й перепочив на місці.`)
+    notify(`${hero.name} знесилюється й мусить перепочити.`)
   }
 
   if (guest.phase === 'pending' && state.hours >= 33) guest.phase = 'arriving'
-  if (guest.phase === 'arriving' && walk(guest.position, guestPlace, guestPath, step * 13)) {
+  if (guest.phase === 'arriving' && walk(state, guest.position, guestPlace, guestPath, step * 13)) {
     guest.phase = 'waiting'
     notify('На подвір’я прийшов сусід Петро. Торкніться гостя, щоб поговорити.')
   }
-  if (guest.phase === 'leaving' && walk(guest.position, entrance, guestPath, step * 13)) guest.phase = 'done'
+  if (guest.phase === 'leaving' && walk(state, guest.position, entrance, guestPath, step * 13)) guest.phase = 'done'
 }
 
 function regrowForest(state: GameState) {

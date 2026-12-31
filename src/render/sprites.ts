@@ -4,10 +4,10 @@ import { spriteLimit } from './limits'
 import { scanAlpha, type AlphaBounds } from './geometry'
 
 // Both the texture and its contact geometry live in the same SpriteKey cache.
-export type SpriteTexture = Texture & { bounds: AlphaBounds }
-function spriteTexture(canvas: HTMLCanvasElement, bounds: AlphaBounds): SpriteTexture {
+export type SpriteTexture = Texture & { bounds: AlphaBounds; opaque: (x: number, y: number) => boolean }
+function spriteTexture(canvas: HTMLCanvasElement, bounds: AlphaBounds, opaque: SpriteTexture['opaque']): SpriteTexture {
   const source = new CanvasSource({ resource: canvas, autoGenerateMipmaps: true })
-  return Object.assign(new Texture({ source }), { bounds })
+  return Object.assign(new Texture({ source }), { bounds, opaque })
 }
 
 export const pairedSprites = (Object.keys(spritePaths) as SpriteKey[]).filter(key =>
@@ -21,7 +21,8 @@ export class SpriteLibrary {
   private readonly images = new Map<SpriteKey, Promise<string | undefined>>()
   private readonly queue: { key: SpriteKey; priority: boolean; resolve: (texture: Texture | undefined) => void }[] = []
   private loading = 0
-  private offline?: Promise<Cache | undefined>
+  private scheduled = false
+
 
   constructor() {
     window.addEventListener('online', () => {
@@ -86,58 +87,53 @@ export class SpriteLibrary {
   }
 
   private pump() {
+    if (this.scheduled || this.loading >= maxParallelLoads || !this.queue.length) return
+    this.scheduled = true
+    requestAnimationFrame(() => { this.scheduled = false; this.loadFrame() })
+  }
+
+  private loadFrame() {
     while (this.loading < maxParallelLoads && this.queue.length) {
       const next = Math.max(0, this.queue.findIndex(item => item.priority))
       const [{ key, resolve }] = this.queue.splice(next, 1)
       this.loading++
       void this.load(key).then(resolve).finally(() => {
         this.loading--
-        if (this.queue.length) requestAnimationFrame(() => this.pump())
+        this.pump()
       })
     }
   }
 
   private async load(key: SpriteKey) {
     const originalPath = `./assets/${spritePaths[key]}`
-    const path = import.meta.env.VITE_PAGES_WEBP === 'true' ? originalPath.replace(/\.png$/, '.webp') : originalPath
-    const cache = await this.cache()
-    const spriteUrl = new URL(path, document.baseURI)
-    const cached = await cache?.match(spriteUrl.href).catch(() => undefined)
-    try {
-      const response = cached ?? await fetch(spriteUrl)
-      if (!response.ok) throw Error(String(response.status))
-      const blob = await response.blob()
-      const limit = spriteLimit(spritePaths[key])
-      const options: ImageBitmapOptions = {}
-      if (path.endsWith('.png')) {
-        // Read the PNG IHDR before decoding so the raw bitmap never enters Pixi's cache.
-        const header = new DataView(await blob.slice(0, 24).arrayBuffer())
-        const width = header.getUint32(16), height = header.getUint32(20)
-        if (Math.max(width, height) > limit) {
-          if (width > height) options.resizeWidth = limit
-          else options.resizeHeight = limit
-          options.resizeQuality = 'high'
+    const preferred = import.meta.env.VITE_PAGES_WEBP === 'true' ? originalPath.replace(/\.png$/, '.webp') : originalPath
+    for (const path of new Set([preferred, originalPath])) {
+      try {
+        const response = await fetch(path)
+        if (!response.ok) throw Error(String(response.status))
+        const blob = await response.blob()
+        const limit = spriteLimit(spritePaths[key])
+        const options: ImageBitmapOptions = {}
+        if (path.endsWith('.png')) {
+          // Read the PNG IHDR before decoding so the raw bitmap never enters Pixi's cache.
+          const header = new DataView(await blob.slice(0, 24).arrayBuffer())
+          const width = header.getUint32(16), height = header.getUint32(20)
+          if (Math.max(width, height) > limit) {
+            if (width > height) options.resizeWidth = limit
+            else options.resizeHeight = limit
+            options.resizeQuality = 'high'
+          }
         }
+        const image = await createImageBitmap(blob, options)
+        let sprite: SpriteTexture
+        try { sprite = prepareSprite(image, limit) }
+        finally { image.close() }
+        this.textures.set(key, sprite)
+        return sprite
+      } catch (error) {
+        if (path === originalPath && navigator.onLine) console.warn('Спрайт недоступний', path, error)
       }
-      const image = await createImageBitmap(blob, options)
-      let sprite: SpriteTexture
-      try { sprite = prepareSprite(image, limit) }
-      finally { image.close() }
-      this.textures.set(key, sprite)
-      if (!cached && cache && path.endsWith('.webp')) {
-        void cache.put(spriteUrl.href, new Response(blob, { headers: { 'Content-Type': 'image/webp' } })).catch(() => {})
-      }
-      return sprite
-    } catch (error) {
-      if (cached) await cache?.delete(spriteUrl.href).catch(() => {})
-      if (navigator.onLine) console.error(`Не вдалося завантажити спрайт: ${path}`, error)
     }
-  }
-
-  private cache() {
-    if (!import.meta.env.PROD || !('caches' in window)) return
-    this.offline ??= caches.open(`grazhda-sprites-v2:${new URL('./', document.baseURI).pathname}`).catch(() => undefined)
-    return this.offline
   }
 }
 
@@ -165,7 +161,12 @@ function prepareSprite(source: ImageBitmap, maxSize: number): SpriteTexture {
   cropped.width = right - left + 1
   cropped.height = bottom - top + 1
   cropped.getContext('2d')!.drawImage(canvas, left, top, cropped.width, cropped.height, 0, 0, cropped.width, cropped.height)
-  return spriteTexture(cropped, { minX: minX - left, maxX: maxX - left, minY: minY - top, maxY: maxY - top })
+  const mask = new Uint8Array(Math.ceil(width * height / 8))
+  for (let i = 0; i < width * height; i++) if (data[i*4+3] > 40) mask[i >> 3] |= 1 << (i & 7)
+  return spriteTexture(cropped, { minX: minX - left, maxX: maxX - left, minY: minY - top, maxY: maxY - top }, (x,y) => {
+    const i = (Math.floor(y) + top) * width + Math.floor(x) + left
+    return x >= 0 && x < cropped.width && y >= 0 && y < cropped.height && !!(mask[i >> 3] & (1 << (i & 7)))
+  })
 }
 
 function removeWhiteBorder(data: Uint8ClampedArray, width: number, height: number) {

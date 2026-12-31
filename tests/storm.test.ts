@@ -105,7 +105,7 @@ it('quenches the exposed hearth once, preserves covered heat and stores clean wa
   expect(s.chronicle.filter(e => e.text.includes('Гроза'))).toHaveLength(1)
   const loaded = decode(JSON.stringify(s))
   expect(loaded.barrelWater).toBe(barrelCapacity)
-  expect(loaded.gardenWatered).toBe(true)
+  expect(loaded.plots.garden.watered).toBe(true)
   expect(stormProgress(loaded.hours)).toBeCloseTo(1 / 3)
   loaded.hours = start + duration
   expect(blocked(loaded, 'barrel', 'drawWater')).toBeUndefined()
@@ -114,9 +114,11 @@ it('quenches the exposed hearth once, preserves covered heat and stores clean wa
   expect(loaded.stock.water).toBe(before + 2)
   expect(loaded.barrelWater).toBe(barrelCapacity - 2)
   finish(loaded, 'garden', 'harvest')
-  expect(loaded.gardenWatered).toBe(false)
-  const old = decode(JSON.stringify({ ...s, gardenWatered: undefined, barrelWater: undefined }))
-  expect(old).toMatchObject({ gardenWatered: false, barrelWater: 0 })
+  expect(loaded.plots.garden.watered).toBeFalsy()
+  delete s.plots.garden.watered
+  const old = decode(JSON.stringify({ ...s, version: 7, gardenWatered: undefined, barrelWater: undefined }))
+  expect(old.plots.garden.watered).toBeFalsy()
+  expect(old.barrelWater).toBe(0)
 })
 
 it('shelters the household and dog and moves the cat indoors', () => {

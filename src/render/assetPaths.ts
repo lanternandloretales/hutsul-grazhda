@@ -7,7 +7,10 @@ export const terrainPaths: Record<Season, string> = {
   Зима: 'terrain/slope_winter.png',
 }
 
+const visitors: Record<string,string> = Object.fromEntries(String(import.meta.env.VITE_VISITORS ?? '').split(',').filter(Boolean)
+  .map((file: string) => [file.slice(0,-4), 'characters/' + file]))
 export const spritePaths = {
+  ...visitors,
   spruce_1: 'nature/spruce_1.png',
   spruce_2: 'nature/spruce_2.png',
   spruce_1_winter: 'nature/spruce_1_winter.png',

@@ -1,0 +1,59 @@
+> hutsul-grazhda@1.0.0 test:stress
+> node tests/stress.mjs
+
+844 layout checked
+844 warm {
+  ticker: 3,
+  taps: 0,
+  world: 0,
+  pieces: 14,
+  nodes: 89,
+  textures: 126,
+  fps: 120.5,
+  pointerdown: [ 1, 1, 2, 1 ],
+  listeners: 82,
+  heapMiB: 12.4
+}
+844 cycles 10
+844 cycles 20
+844 cycles 30
+844 after {
+  ticker: 3,
+  taps: 0,
+  world: 0,
+  pieces: 14,
+  nodes: 89,
+  textures: 126,
+  fps: 120.5,
+  pointerdown: [ 1, 1, 2, 1 ],
+  listeners: 84,
+  heapMiB: 13.3
+}
+2560 layout checked
+2560 warm {
+  ticker: 3,
+  taps: 0,
+  world: 0,
+  pieces: 14,
+  nodes: 89,
+  textures: 126,
+  fps: 60.2,
+  pointerdown: [ 1, 1, 2, 1 ],
+  listeners: 84,
+  heapMiB: 12.6
+}
+2560 cycles 10
+2560 cycles 20
+2560 cycles 30
+2560 after {
+  ticker: 3,
+  taps: 0,
+  world: 0,
+  pieces: 14,
+  nodes: 89,
+  textures: 126,
+  fps: 58.8,
+  pointerdown: [ 1, 1, 2, 1 ],
+  listeners: 83,
+  heapMiB: 13.3
+}

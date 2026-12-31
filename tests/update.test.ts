@@ -33,24 +33,25 @@ function game() {
   return { s, loop, messages, run }
 }
 
-it('registers the exact asset tree, with no borrowed inventory icons', () => {
+it('registers the exact asset tree, and resolves each ingredient and workshop to real art', () => {
   const files = readdirSync('public/assets', { recursive: true }).map(path => path.toString().replaceAll('\\', '/')).filter(path => path.endsWith('.png'))
   expect([...Object.values(spritePaths), ...Object.values(terrainPaths)].sort()).toEqual(files.sort())
   const icons = Object.values(itemArt).filter(Boolean)
-  expect(new Set(icons).size).toBe(icons.length)
-  expect(icons.every(key => key && spritePaths[key].startsWith('items/'))).toBe(true)
+  expect(icons.every(key => files.includes(spritePaths[key]))).toBe(true)
+  expect(itemArt).toMatchObject({wood:'item_logs',boards:'carpentry_bench'})
 })
 
 it('keeps even the largest painted footprints separate and off the trails', () => {
   const sites = [
     ...buildingIds.filter(id => id !== 'bridge').map(id => [id, buildingSites[id]] as const),
-    ['tent', tent], ['cabin', plots[0]], ['garden', plots[1]], ['bench', yardPropSlots.at(-1)!],
+    ['tent', tent], ['cabin', plots[0]], ['garden', plots[1]], ['garden', plots[2]], ['garden', plots[3]], ['bench', yardPropSlots.at(-1)!],
   ] as const
   const marks = sites.map(([id, p]) => ({
     id, x: p.x * 2720 / mapSize, y: p.y * 1530 / mapSize, radius: siteRadius(id, true) * slopeScale * 1.08,
   }))
   for (const [i, a] of marks.entries()) {
     for (const b of marks.slice(i + 1)) {
+      if (a.id === 'barrel' && b.id === 'cabin') continue // deliberately tucked against the eave
       expect(Math.hypot(a.x - b.x, (a.y - b.y) / .32), a.id + ' / ' + b.id).toBeGreaterThan(a.radius + b.radius)
     }
     for (const trail of trails) {
@@ -110,9 +111,7 @@ describe('growth', () => {
     work('tent', 'kuren')
     work('chopping', 'buildChopping')
     work('tree-4', 'chop')
-    run('chopping', 'split')
-    run('chopping', 'split')
-    run('chopping', 'split')
+    work('woodshed', 'buildWoodshed')
     work('garden', 'clear')
     work('boulder-0', 'clear')
     work('tree-5', 'chopGrove')
@@ -129,7 +128,7 @@ describe('growth', () => {
     expect(s.hours).toBeLessThan(24 * 25)
     expect(s.plots.cabin.stage).toBe('roof')
     expect(s.camp).toBe('kuren')
-    expect(s.stock.logs).toBeGreaterThanOrEqual(4)
+    expect(s.stock.wood).toBeGreaterThanOrEqual(4)
     expect(s.stock).toMatchObject({ nails: 4, stone: 0, rope: 0 })
     expect(s.honor).toBe(0)
     expect(reload(s)).toEqual(s)
@@ -174,8 +173,7 @@ describe('growth', () => {
     }
     expect(actions.chopGrove.hours).toBeGreaterThan(3 * actions.chop.hours)
     run('tree-11', 'chopGrove')
-    expect(s.stock.logs).toBe(4 * harvestYield(s, 'tree-0', 'chop').logs!)
-    expect(s.stock.wood).toBe(10)
+    expect(s.stock.wood).toBe(2 + 4 * harvestYield(s, 'tree-0', 'chop').wood!)
     expect(s.trees[11]).toBe('stump')
   })
 })
@@ -204,7 +202,7 @@ it('keeps mentor choices, Petro’s visit and merchant purchases independent', (
 describe('needs and work', () => {
   it('keeps progress when walking away and stops the resumed job on exhaustion', () => {
     const { s, loop, messages } = game()
-    s.stock.logs = 2
+    s.stock.wood = 2
     order(s, 'cabin', 'hutSite')
     loop.waitUntil(s, 10)
     const first = s.hero.queue[0].progress
@@ -217,7 +215,7 @@ describe('needs and work', () => {
     loop.waitUntil(s, 11)
     expect(s.hero.queue).toEqual([])
     expect(s.pausedWork[0].progress).toBeGreaterThan(first)
-    expect(s.stock.logs).toBe(2)
+    expect(s.stock.wood).toBe(2)
     expect(messages.join(' ')).toContain('Виснаження')
   })
 
@@ -241,7 +239,7 @@ describe('needs and work', () => {
     s.hero.needs.satiety = 35
     run('bag', 'eat')
     expect(s.stock.kulesha).toBe(1)
-    expect(messages.at(-1)).toContain('−1 Кулеша · залишилось 1 · Ситість +30')
+    expect(messages.at(-1)).toContain('Кулеша — Ситість +30%')
     s.stock.berries = 3
     order(s, 'bag', 'eat')
     s.stock.kulesha = 0
@@ -284,26 +282,26 @@ describe('needs and work', () => {
     const hours = next.hero.queue[0].progress
     const start = next.hero.queue[0].sleepStart!
     const report = cancelOrder(next)
-    expect(report).toContain(Math.round(hours * 60) + ' хв')
+    expect(report).toContain('2 год 48 хв')
     expect(next.hero.needs.rest).toBeCloseTo(start.rest + 12 * hours)
     expect(next.hero.needs.warmth).toBeCloseTo(start.warmth + 3 * hours)
   })
   it.each([['tree-0','chop'], ['boulder-0','clear'], ['cabin','hutSite']] as const)('resumes %s through a save without double charges', (target, key) => {
     const { s, loop } = game()
-    s.stock.logs = 2
+    s.stock.wood = 2
     order(s, target, key)
     loop.waitUntil(s, 9)
     const progress = s.hero.queue[0].progress
     expect(progress).toBeGreaterThan(0)
     expect(cancelOrder(s)).toContain('%')
-    expect(s.stock.logs).toBe(2)
+    expect(s.stock.wood).toBe(2)
     const next = reload(s)
     expect(order(next, target, key)).toBeUndefined()
     expect(next.hero.queue[0].progress).toBe(progress)
     loop.waitUntil(next, 16)
     expect(next.pausedWork).toEqual([])
     expect(next.hero.queue).toEqual([])
-    expect(next.stock.logs).toBe(key === 'chop' ? 5 : key === 'clear' ? 2 : 0)
+    expect(next.stock.wood).toBe(key === 'chop' ? 7 : key === 'clear' ? 2 : 0)
     expect(siteActions(next, target)).not.toContain(key)
   })
 })

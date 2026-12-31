@@ -2,33 +2,19 @@ import { contracts, duties } from '../entities/dynasty'
 import type { Scene } from '../render/scene'
 import type { GameState } from '../core/state'
 import { actions, resumable } from '../systems/actions'
-import { buildings } from '../systems/construction'
-import { buildingIds } from '../world/map'
+import { buildingIds, gardenIds } from '../world/map'
 
 export const visitors = { elder: 'Старий-наставник', merchant: 'Купець', guest: 'Петро Бойчук' }
 const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(n, max))
-const cabinStages = ['hutSite', 'hutFooting', 'foundation', 'walls', 'rafters']
 
 function progress(state: GameState, id: string) {
   const job = state.hero.queue.find(q => q.target === id && resumable(q.action)) ?? state.pausedWork.find(q => q.target === id)
   if (job?.target === id && resumable(job.action)) {
     const fraction = job.progress / actions[job.action].hours
-    return job.progress ? `Робота · ${Math.floor(100 * fraction)}%` : 'Будівництво · 0%'
+    return job.progress ? `Робота — ${Math.floor(100 * fraction)}%` : 'Будівництво — 0%'
   }
-  if (id === 'garden' && state.plots.garden.stage === 'sown' && state.hours >= state.plots.garden.readyAt) return 'Урожай достиг'
+  if (id.startsWith('garden') && state.plots[id].stage === 'sown' && state.hours >= state.plots[id].readyAt) return 'Урожай достиг'
   if (id === 'fire' && !state.fireRemoved && !state.fireHours) return 'Згасло'
-  if (id === 'tent' && state.camp === 'kurenFrame') return 'Курінь · 1/2'
-  if (id === 'cabin') {
-    const stage = state.plots.cabin.stage
-    const index = cabinStages.indexOf(stage)
-    if (index >= 0) return `Колиба · ${index + 1}/6`
-    return
-  }
-  if (!Object.hasOwn(buildings, id)) return
-  const site = id as keyof typeof buildings
-  const level = state.buildings[site]
-  const count = buildings[site].phases.length
-  if (level && level < count) return `Етап · ${level}/${count}`
 }
 
 export class WorldOverlay {
@@ -37,6 +23,7 @@ export class WorldOverlay {
     for (const entry of entries) this.sizes.set(entry.target, entry.borderBoxSize[0])
   })
   private header: HTMLElement
+  private hero: HTMLElement
   private footer: HTMLElement
   private workers: HTMLElement[] = []
   private labels = new Map<string, HTMLElement>()
@@ -44,6 +31,7 @@ export class WorldOverlay {
 
   constructor(root: HTMLElement, private panel: HTMLElement) {
     this.header = root.querySelector('.hud-top')!
+    this.hero = root.querySelector('.hero-card')!
     this.footer = root.querySelector('.hud-bottom')!
     for (const node of [this.header, this.footer, panel]) this.observer.observe(node)
     // No worker portraits are shipped. Keep their own names attached to their work sites.
@@ -71,7 +59,7 @@ export class WorldOverlay {
       root.append(label)
       this.labels.set(id, label)
     }
-    for (const id of ['fire', 'tent', 'cabin', 'garden', ...buildingIds]) {
+    for (const id of ['fire', 'tent', 'cabin', ...gardenIds, ...buildingIds]) {
       const label = document.createElement('span')
       label.className = 'world-label stage-progress'
       label.dataset.progress = id
@@ -85,9 +73,13 @@ export class WorldOverlay {
   update(scene: Scene, state: GameState, target?: string) {
     const { width, height } = scene.app.screen
     const compact = width <= 920 || height <= 520
-    const top = (this.sizes.get(this.header)?.blockSize ?? 65) + 18
-    const bottom = height - (this.sizes.get(this.footer)?.blockSize ?? 100) - 22
+    const top = this.header.getBoundingClientRect().bottom + 10
+    const bottom = Math.min(height - 12, this.footer.getBoundingClientRect().top - 12)
     const occupied: { x:number; y:number; w:number; h:number }[] = []
+    if (width <= 560) {
+      const card = this.hero.getBoundingClientRect()
+      if (card.width) occupied.push({ x:card.x,y:card.y,w:card.width,h:card.height })
+    }
     const panel = this.panel
     if (target && !compact) {
       const bounds = scene.screenBounds(target)
@@ -123,7 +115,7 @@ export class WorldOverlay {
       const p = scene.workerPosition(state, i)
       if (!p) { if (!tag.hidden) tag.hidden = true; return }
       const {contract, hand} = state.dynasty.workers[i]
-      place(tag,p.x,p.y+20,contracts[contract].name + (hand.job ? ' · ' + duties[hand.job.duty] : ''))
+      place(tag,p.x,p.y+20,contracts[contract].name + (hand.job ? ' — ' + duties[hand.job.duty] : ''))
     })
     for (const [id, label] of this.labels) {
       const chip = this.chips.get(id)

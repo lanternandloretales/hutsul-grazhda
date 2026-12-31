@@ -35,7 +35,7 @@ describe('portable saves', () => {
       save(id, state, '  Зруб ' + id)
       const info = slotInfo(id)
       expect(info).toMatchObject({ available: true, title: 'Зруб ' + id, hero: state.hero.name })
-      for (const label of ['Весна', '1841', 'Зруб', 'Родина · 3', 10 * id + ',25 кр.']) expect(info.description).toContain(label)
+      for (const label of ['Весна', '1841', 'Зруб', 'Родина — 3', 10 * id + ',25 кр.']) expect(info.description).toContain(label)
       const file = new Blob([storage.get('grazhda.wave1.' + id)!])
       expect(await importSave(file)).toEqual(state)
     }
@@ -53,7 +53,7 @@ describe('portable saves', () => {
     storage.set('grazhda.wave1.auto', json)
     migrateAutosave()
     expect(storage.get('grazhda.wave1.auto')).toBe(json)
-    expect(load(1)).toMatchObject({ version: 7, hero: { name: 'Остап' }, stock: { wood: 7 }, camp: 'packed' })
+    expect(load(1)).toMatchObject({ version: 9, hero: { name: 'Остап' }, stock: { wood: 7 }, camp: 'packed' })
     save('auto', newGame('Петро'))
     migrateAutosave()
     expect(load(1)?.hero.name).toBe('Остап')

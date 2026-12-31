@@ -7,12 +7,13 @@ import { activeWeaving, hasGear, isFurnishingAction, loomReady, roomLevel, showC
 import type { Point } from '../world/map'
 import { itemArt } from './itemArt'
 import type { SpriteKey } from './assetPaths'
-import type { SpriteLibrary } from './sprites'
+import type { SpriteTexture, SpriteLibrary } from './sprites'
 import { heroAsset, elderAsset, spouseAsset } from './variants'
 import { presence } from './presence'
 import { away } from '../systems/market'
 
-import { doorSlot, furnishings, type Slot } from '../world/room'
+import { Walkers } from './walker'
+import { roomWalkable, approaches, doorSlot, furnishings, type Slot } from '../world/room'
 import { colors } from './feedback'
 import { actorColor, outline, SelectionLayer } from './selection'
 import { nativeFacing } from './geometry'
@@ -66,6 +67,7 @@ function windows(root: Container, level: number, glow: Texture) {
 
 export class InteriorView {
   readonly root = new Container({ sortableChildren: true, visible: false })
+  readonly walkers = new Walkers(true)
   private display?: Point
   get feet() { return this.display }
   private stride = 0
@@ -132,7 +134,7 @@ export class InteriorView {
     this.piece('pokut', 'pokut', furnishings.pokut, 2, !!owned.pokut)
     this.piece('zherdka', 'zherdka', state.houseLevel === 1 ? furnishings.zherdka : [272, 235, 43, 37], 2, !!owned.zherdka)
     this.piece('provisions', 'hanging_provisions', state.houseLevel === 1 ? furnishings.provisions : [364, 191, 39, 33], 2,
-      state.stock.smokedMeat > 0 || state.stock.driedApples > 0 || state.stock.mushrooms > 0 || state.stock.potato > 0 || state.stock.herbs > 0)
+      state.stock.driedMushrooms > 0 || state.stock.smokedMeat > 0 || state.stock.driedApples > 0 || state.stock.mushrooms > 0 || state.stock.potato > 0 || state.stock.herbs > 0)
     this.piece('gear', 'hutsul_gear_rack', furnishings.gear, 2, hasGear(state))
     this.piece('mysnyk', owned.mysnyk === 2 ? 'mysnyk_lvl2' : 'mysnyk_lvl1', furnishings.mysnyk, 2, !!owned.mysnyk)
     this.floorPiece('bed', `bed_lvl${owned.bed}`)
@@ -155,7 +157,8 @@ export class InteriorView {
     }
 
     const feet = state.room.position
-    if (!this.display || !moving) this.display = { ...feet }
+    this.walkers.update(state)
+    if (!this.display || !moving || !roomWalkable(state,this.display,feet)) this.display = { ...feet }
     const blend = 1 - Math.exp(-dt * 19)
     this.display.x += (feet.x - this.display.x) * blend
     this.display.y += (feet.y - this.display.y) * blend
@@ -166,8 +169,9 @@ export class InteriorView {
     const hero = this.pieces.get('hero')
     if (hero) hero.scale.x = Math.abs(hero.scale.x) * state.room.facing * (nativeFacing[key as keyof typeof nativeFacing] ?? 1)
     const task = state.dynasty.spouse.job?.target
-    const [sx, sy] = task === 'loom' ? [356, 267] : task === 'wheel' ? [480, 292] : task === 'stove' ? [427, 238]
-      : people.sheltered ? [491, 255] : [451, 299]
+    const spot = task === 'loom' || task === 'wheel' || task === 'stove' ? approaches[task]
+      : people.sheltered ? { x:491, y:255 } : approaches.table
+    const {x:sx,y:sy} = this.walkers.step(state,'spouse',spot,dt*90)
     this.piece('spouse', spouseAsset(state, 'full', festive, people.season), [sx, sy, 34, 75], floorDepth(sy), people.spouse === 'room')
     this.piece('elder', elderAsset(people.season, 'idle'), [393, 235, 34, 72], floorDepth(235), people.elderInside)
     this.piece('cat_sleep', 'cat_sleep', [458, 252, 31, 20], floorDepth(252),
@@ -217,7 +221,7 @@ export class InteriorView {
       return piece?.visible ? [{ id, piece }] : []
     }).sort((a, b) => b.piece.zIndex - a.piece.zIndex)
     const direct = visible.find(({ piece }) =>
-      Math.abs(x - piece.x) <= piece.width / 2 && y >= piece.y - piece.height && y <= piece.y)
+      (piece.texture as SpriteTexture).opaque((x-piece.x)/piece.scale.x + piece.texture.width/2, (y-piece.y)/piece.scale.y + piece.texture.height))
     if (hover || direct) return direct?.id
     let best = radius
     let nearest: string | undefined

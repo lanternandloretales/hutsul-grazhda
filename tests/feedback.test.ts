@@ -31,7 +31,7 @@ function fixture() {
   state.elder.introduced = true
   const loop = createLoop(() => {})
   const move = (point: Point) => scene.camera.indoors ? loop.moveInside(state, point) : loop.move(state, point, false)
-  const image = Object.assign(new Texture({ source: Texture.WHITE.source }), { bounds: { minX: 0, minY: 0, maxX: 1, maxY: 1 } })
+  const image = Object.assign(new Texture({ source: Texture.WHITE.source }), { opaque: (x:number,y:number) => x>=0 && y>=0 && x<1 && y<1, bounds: { minX: 0, minY: 0, maxX: 1, maxY: 1 } })
   const scene = Reflect.construct(Scene, [app, { append() {} }, vi.fn(), move, { get: () => image }, 'Весна'])
   const frame = (dt = .016, target?: string, selected = false, preview: AtmospherePreview = { weather: 'clear' }) =>
     scene.render(state, dt, selected, target, false, loop.moving, preview, 1, loop.routeFor(state, scene.camera.indoors))
@@ -204,11 +204,15 @@ it('shows rings only for focus or active orders, including a waiting visitor', (
   frame(.1, 'guest')
   expect(visible(marks).map(m => m.tint)).toEqual([colors.friend])
   frame(.1, 'tree-0')
-  const tree = scene.nodes.get('tree-0')
-  expect(tree.halo[0].tint).toBe(colors.resource)
+  const copies = scene.halo
+  expect(copies[0].tint).toBe(colors.resource)
+  expect(copies[0].parent).toBe(scene.nodes.get('tree-0').offset)
+  frame(.1, 'tent')
+  expect(scene.halo).toBe(copies)
+  expect(copies[0].parent).toBe(scene.nodes.get('tent').offset)
   frame()
   expect(visible(marks)).toHaveLength(0)
-  expect(tree.halo.some((copy: Container) => copy.visible)).toBe(false)
+  expect(copies.some((copy: Container) => copy.visible)).toBe(false)
   expect(order(state, 'tree-0', 'chop')).toBeUndefined()
   loop.advance(state, .5)
   frame()

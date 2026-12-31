@@ -123,7 +123,7 @@ describe('session and persistence', () => {
     expect(answerElder(s, 'listen')).toBe(false)
     expect(s.honor).toBe(1)
     expect(elderPresent(s)).toBe(true)
-    expect(elderCard(s).text).toContain('дров')
+    expect(elderCard(s).text).toContain('кулеш')
     loop.waitUntil(s, 15)
     expect(elderPresent(s)).toBe(false)
     for (const speed of [1, 2, 4] as const) {
@@ -154,13 +154,13 @@ describe('session and persistence', () => {
           elder: { ...s.elder, adviceUntil: undefined }, settings: { muted: true },
           stock: { ...s.stock, vegetables: undefined, wetWood: 3 }, yardPropSlots: undefined }
         const next = restore(old)
-        expect(next.stock.wood).toBe(version < 5 ? 5 : 2)
+        expect(next.stock.wood).toBe(5)
         expect(next.elder.adviceUntil).toBe(0)
         expect(restore(next)).toEqual(next)
       }
       expect(() => decode('{')).toThrow()
       expect(() => restore({ ...s, speed: -1 })).toThrow()
-      expect(() => restore({ ...s, version: 8 })).toThrow()
+      expect(() => restore({ ...s, version: 10 })).toThrow()
       s.market.trip = { traveler: 'hero', arrivesAt: 1e8, returnsAt: 1e8 + 1 }
       expect(() => restore(s)).toThrow()
     } finally { vi.unstubAllGlobals() }
@@ -179,12 +179,12 @@ describe('homestead', () => {
   it('plays the first 15 minutes at 1×, with a shelter after one spruce and no foraging', () => {
     const { s, loop, run } = session()
     run('tree-0', 'chop')
-    expect(s.stock).toMatchObject({ logs: 3, wood: 4 })
+    expect(s.stock).toMatchObject({ wood: 7 })
     run('tent', 'kurenFrame')
     run('tent', 'kuren')
     expect(s.camp).toBe('kuren')
     expect(s.plots.cabin.stage).toBe('empty')
-    expect(s.stock).toMatchObject({ logs: 1, wood: 2 })
+    expect(s.stock).toMatchObject({ wood: 3 })
     run('chopping', 'buildChopping')
     run('fire', 'fuel')
     run('tent', 'sleep')
@@ -199,7 +199,7 @@ describe('homestead', () => {
   it('covers the combined stage 0 and 1 recipes from the map, supplies and first merchant', () => {
     const { s, loop } = session()
     const budget = { ...s.stock }
-    budget.logs += 3 * s.trees.filter(stage => stage === 'tree').length
+    budget.wood += 5 * s.trees.filter(stage => stage === 'tree').length
     budget.stone += 8 + 3 * s.boulders.filter(cleared => !cleared).length
     for (const key of [...buildingStages[0], ...buildingStages[1]]) {
       if (key === 'garden') continue
@@ -241,6 +241,7 @@ describe('homestead', () => {
     s.survival.damage.cabin = 1
     for (const stage of ['empty', 'tilled', 'sown'] as const) {
       s.plots.garden.stage = stage
+      s.plots.garden.readyAt = s.hours + 16
       scan()
     }
     for (const level of [1, 2, 3] as const) {
@@ -256,17 +257,16 @@ describe('homestead', () => {
     expect(Object.keys(actions).filter(key => !found.has(key as ActionKey))).toEqual([])
   })
 
-  it('chops, collects, splits, builds a shelter and obtains foundation stone from the starting map', () => {
+  it('chops, collects, builds a shelter and obtains foundation stone from the starting map', () => {
     const { s, run } = session()
     run('tree-2', 'chop')
-    expect(s.stock).toMatchObject({ logs: 3, wood: 4 })
+    expect(s.stock).toMatchObject({ wood: 7 })
     expect(s.trees[2]).toBe('stump')
     run('tree-2', 'uproot')
     run('chopping', 'buildChopping')
-    run('chopping', 'split')
-    expect(s.stock).toMatchObject({ wood: 9, logs: 1 })
+    expect(s.stock).toMatchObject({ wood: 8 })
     run('bush-1', 'forage')
-    expect(s.stock).toMatchObject({ herbs: 1, berries: 3 })
+    expect(s.stock).toMatchObject({ herbs: 2, berries: 0 })
     expect(blocked(s, 'bush-1', 'forage')).toBeTruthy()
     run('bush-0', 'forage')
     run('fire', 'warm')
@@ -277,6 +277,9 @@ describe('homestead', () => {
     run('tent', 'kurenFrame')
     run('tent', 'kuren')
     run('tent', 'sleep')
+    run('bridge', 'drawWater')
+    run('fire', 'fuel')
+    run('fire', 'cookKulesha')
     run('bag', 'eat')
     run('garden', 'clear')
     run('boulder-0', 'clear')
@@ -293,7 +296,7 @@ describe('homestead', () => {
   it('completes the house, crafts furniture and cooks via real queued work', () => {
     const { s, run } = session()
     s.plots.cabin.stage = 'foundation'
-    Object.assign(s.stock, { logs: 60, water: 3, stone: 8, boards: 9, wood: 80, nails: 12 })
+    Object.assign(s.stock, { water: 3, stone: 8, boards: 9, wood: 80, nails: 12 })
     const build = (action: ActionKey) => {
       for (let i = 0; i < 6; i++) {
         Object.assign(s.hero.needs, { rest: 100, warmth: 100, satiety: 100 })
@@ -427,7 +430,7 @@ describe('visits and dynasty', () => {
     expect(birth(s, 'son', 'Іван')).toBe(true)
     hire(s, 'seasonal', 'flour')
     requestDuty(s, 'gathering')
-    loop.waitUntil(s, s.hours + 2)
+    loop.waitUntil(s, s.hours + 6)
     expect(s.dynasty.spouse.practice).toBeGreaterThan(0)
     expect(s.dynasty.workers[0].hand.practice).toBeGreaterThan(0)
     s.hours = s.elder.farewellAt

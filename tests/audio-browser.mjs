@@ -38,7 +38,7 @@ try {
     const { Storm } = await import('/src/core/storm.ts')
     const { newGame } = await import('/src/core/state.ts')
     const { sound } = await import('/src/core/effects.ts')
-    const { trembita } = await import('/src/core/music.ts')
+    const { Score } = await import('/src/core/music.ts')
     const rate = 44100
     async function measure(indoors, stress = false) {
       const ctx = new OfflineAudioContext(2, rate * 3, rate)
@@ -49,7 +49,7 @@ try {
       s.scene(indoors)
       new Ambience(s).update(state, indoors, 'rain', 12, 'Весна', { x: 16, y: 24 })
       if (stress) {
-        trembita(s)
+        new Score().call(s)
         for (let i = 0; i < 24; i++) sound(s, 'axe')
       }
       const buffer = await ctx.startRendering()

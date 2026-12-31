@@ -105,11 +105,12 @@ it('moves the household between locations and preserves a single daily tally', (
   hand.today={garden:2}
   s.dynasty.workers[0].hand.today={gathering:1}
   s.stock.potato=4
+  s.stock.bread=3
   const next=reload(s)
   const notices=vi.fn()
   closeWorkday(next,notices)
   expect(notices).toHaveBeenCalledOnce()
-  expect(next.stock.potato).toBe(1)
+  expect(next.stock).toMatchObject({potato:4,bread:0})
   expect(reload(next).dynasty.report).toMatch(/Ганна.*город × 2.*Семен.*збирання × 1/)
   expect(next.dynasty.spouse.today).toBeUndefined()
 })
@@ -131,7 +132,7 @@ it('preserves priority and spacing across reload, with a lasting effect from eac
   expect(notify).toHaveBeenCalledOnce()
   next.hours++
   announceNext(next,notify)
-  expect(notify.mock.calls.map(call=>call[0])).toEqual(['Календар · Поминки Діда','Календар · Івана Купала'])
+  expect(notify.mock.calls.map(call=>call[0])).toEqual(['Календар — Поминки Діда','Календар — Івана Купала'])
   for (const [id,choice] of [['forest1','feed'],['boundary1','agree'],['whisper1','healer']] as const) {
     queueEvent(next,id,'saga')
     Object.assign(next.stock,{stone:2,herbs:1,flour:3})
@@ -142,7 +143,7 @@ it('preserves priority and spacing across reload, with a lasting effect from eac
   expect(next.community.pending.some(e=>e.id.endsWith('2'))).toBe(false)
   next.hours+=366*24
   updateCommunity(next,silent)
-  expect(eventOptions(next,'boundary2')[0].cost).toEqual({logs:1})
+  expect(eventOptions(next,'boundary2')[0].cost).toEqual({wood:1})
   expect(eventOptions(next,'forest2')[0].cost).toBeUndefined()
   expect(eventOptions(next,'whisper2')[0].cost).toEqual({rope:1})
   expect(next.chronicle.map(e=>e.text).join(' ')).toMatch(/опришком.*камен|опришком.*камінь.*знахаркою/)

@@ -39,21 +39,21 @@ const plan = (piece: FurnishingPlan['piece'], level: FurnishingPlan['level'], na
   cost: Supplies = {}, price = 0): FurnishingPlan => ({ piece, level, name, hours, cost, price })
 
 export const furnishingPlans = {
-  craftTable: plan('table', 1, 'Сколотити стіл', 2, { logs: 2 }),
-  upgradeTable: plan('table', 2, 'Змайструвати різьблений стіл', 3, { logs: 2, nails: 1 }),
-  upgradeBed: plan('bed', 2, 'Змайструвати різьблене ліжко', 3, { logs: 2, linen: 1 }),
-  craftChest: plan('chest', 1, 'Змайструвати скриню', 2, { logs: 2, nails: 1 }),
-  upgradeChest: plan('chest', 2, 'Оздобити скриню', 3, { logs: 1, nails: 1 }, 4),
-  craftMysnyk: plan('mysnyk', 1, 'Змайструвати мисник', 1.5, { logs: 1 }),
-  upgradeMysnyk: plan('mysnyk', 2, 'Оздобити мисник', 2, { logs: 1 }, 3),
-  craftWheel: plan('wheel', 1, 'Змайструвати прядку', 2, { logs: 1, tools: 1 }),
-  craftZherdka: plan('zherdka', 1, 'Підвісити жердку для одягу', 1, { logs: 1, wood: 1 }),
-  craftLoom: plan('loom', 1, 'Змайструвати ткацький верстат', 4, { logs: 3, nails: 2 }),
+  craftTable: plan('table', 1, 'Сколотити стіл', 2, { wood: 2 }),
+  upgradeTable: plan('table', 2, 'Змайструвати різьблений стіл', 3, { wood: 2, nails: 1 }),
+  upgradeBed: plan('bed', 2, 'Змайструвати різьблене ліжко', 3, { wood: 2, linen: 1 }),
+  craftChest: plan('chest', 1, 'Змайструвати скриню', 2, { wood: 2, nails: 1 }),
+  upgradeChest: plan('chest', 2, 'Оздобити скриню', 3, { wood: 1, nails: 1 }, 4),
+  craftMysnyk: plan('mysnyk', 1, 'Змайструвати мисник', 1.5, { wood: 1 }),
+  upgradeMysnyk: plan('mysnyk', 2, 'Оздобити мисник', 2, { wood: 1 }, 3),
+  craftWheel: plan('wheel', 1, 'Змайструвати прядку', 2, { wood: 1, tools: 1 }),
+  craftZherdka: plan('zherdka', 1, 'Підвісити жердку для одягу', 1, { wood: 2 }),
+  craftLoom: plan('loom', 1, 'Змайструвати ткацький верстат', 4, { wood: 3, nails: 2 }),
   buyPokut: plan('pokut', 1, 'Придбати образи для покуті', .5, {}, 9),
   buyRug: plan('rug', 1, 'Придбати килим', .5, {}, 12),
   weaveRug: plan('rug', 1, 'Виткати килим', 3, { yarn: 3, linen: 1 }),
   buyGear: plan('gear', 1, 'Придбати бартку та спорядження', .5, {}, 8),
-  craftCradle: plan('cradle', 1, 'Змайструвати колиску', 2, { logs: 1, linen: 1 }),
+  craftCradle: plan('cradle', 1, 'Змайструвати колиску', 2, { wood: 1, linen: 1 }),
 } as const
 
 type FurnishingAction = keyof typeof furnishingPlans

@@ -45,6 +45,7 @@ export function outline(copies: Sprite[] | undefined, sprite: Sprite, color: num
   const hover = color === colors.hover
   for (let i = 0; i < copies.length; i++) {
     const copy = copies[i]
+    if (copy.parent !== parent) parent.addChildAt(copy, 0)
     copy.visible = true
     copy.zIndex = sprite.zIndex - .01
     copy.texture = mask

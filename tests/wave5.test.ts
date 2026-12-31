@@ -106,8 +106,12 @@ describe('food, progression and migration', () => {
     order(s,'fire','cookBanosh')
     loop.advance(s,30)
     expect(s.stock).toMatchObject({ milk:0, flour:0, water:2, banosh:2 })
-    order(s,'fire','cookKulesha')
-    loop.advance(s,30)
+    expect(blocked(s,'fire','cookKulesha')).toBeTruthy()
+    s.buildings.mill=1
+    expect(order(s,'mill','millFlour')).toBeUndefined()
+    loop.advance(s,60)
+    expect(order(s,'fire','cookKulesha')).toBeUndefined()
+    loop.advance(s,60)
     expect(s.stock).toMatchObject({ corn:2, kulesha:2, bread:0 })
     s.plots.cabin.stage='roof'
     s.stock.flour=2

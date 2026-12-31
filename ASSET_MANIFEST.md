@@ -10,8 +10,8 @@
 | Смереки | `nature/spruce_1.png`, `nature/spruce_2.png`, `nature/spruce_1_winter.png`, `nature/spruce_2_winter.png`, `nature/stump.png` | Узимку завантажуються засніжені варіанти. Після рубки лишається пень. |
 | Листяний ліс | `nature/beech_<season>.png`, `nature/maple_<season>.png`, `nature/birch_<season>.png`, `nature/birch_grove_<season>.png` | `summer` навесні й улітку, `autumn` восени, `winter` узимку. |
 | Валуни | `nature/boulder.png` | Зникають після розчищення, дають камінь. |
-| Афини й трави | `nature/berries_herbs.png` → `nature/berries_herbs_empty.png` | Після збору кущ відновлюється через 72 ігрові години. |
-| Білі гриби | `nature/porcini_mushrooms.png` | Три затінені точки на узліссі із середини серпня до кінця листопада. Гриби відростають через 48 годин у сезон. |
+| Афини й трави | `nature/berries_herbs.png` → `nature/berries_herbs_empty.png` | Улітку кущ відновлюється через 32 год і дає 4 порції ягід. В інші пори відновлюється за 60 год. Восени дає 2 порції ягід, навесні й узимку ягід немає. |
+| Білі гриби | `nature/porcini_mushrooms.png` | Три затінені точки на узліссі з травня до листопада. За сухої погоди відростають за 48 год, після збору впродовж доби від опадів за 12 год. Новий дощ може скоротити очікування до 6–10 год. |
 | Яблуня | `nature/apple_tree_blossom.png`, `nature/apple_tree_empty.png`, `nature/apple_tree.png` | Цвіт, дерево без яблук, стиглі плоди. Взимку дерево без плодів. |
 
 ## Житло
@@ -29,9 +29,9 @@
 
 | Вузол | Файли в `buildings/` | Стани |
 | --- | --- | --- |
-| Город | `garden_empty.png` → `garden_plot.png` → `garden_ripe.png` | Скопано, посаджено, достигло. Після збору город знову скопаний. |
-| Дровітня | `drovitnia_empty.png` ↔ `drovitnia.png` | Повний спрайт від чотирьох одиниць дров. |
-| Стіг | `haystack_base.png` → `haystack_half.png` → `haystack.png` | Порожній, до половини включно, понад половину. Місткість 12 одиниць. |
+| Город | `garden_empty.png` → `garden_plot.png` → `garden_ripe.png` | Кожна з трьох грядок окремо показує, чи землю скопано, засаджено або врожай уже достиг. |
+| Дровітня | `drovitnia_empty.png` ↔ `drovitnia.png` | Повний спрайт від чотирьох одиниць дерева. |
+| Стіг | `haystack_base.png` → `haystack_half.png` → `haystack.png` | Порожній, до половини включно, понад половину. Місткість 108 одиниць. |
 | Водозабір | `stream_bridge.png`, `well_lvl1_zhuravel.png` → `well.png` | Кладка, журавель, крита криниця. Попередній спрайт `well_stage_1.png` є в реєстрі. |
 | Зберігання | `cellar_stage_1.png` → `cellar.png`, `komora.png` | Дві фази льоху, одна фаза комори. |
 | Пасіка | `apiary_lvl1.png` → `apiary.png` | Один і три вулики. |
@@ -39,7 +39,7 @@
 | Курник і будка | `chicken_coop.png`, `dog_kennel_empty.png` | Після будівництва можна придбати птицю та взяти пса із цуценям. |
 | Сушарня і коптильня | `drying_rack_lvl1.png` → `smokehouse_stage_1.png` → `smokehouse.png` | Сушарня, стіни майбутньої коптильні, готова коптильня. |
 | Майстерні й лазня | `carpentry_bench.png`, `syrovarnia.png`, `forge.png`, `banya.png` | По одній фазі. |
-| Дворові вузли | `hand_mill.png`, `wooden_cart.png`, `chopping_block.png`, `yard_bench.png`, `rain_barrel.png` | Жорна, віз, колода для рубання, лавка й діжка для дощівки. |
+| Дворові вузли | `hand_mill.png`, `wooden_cart.png`, `chopping_block.png`, `yard_bench.png`, `rain_barrel.png` | Жорна, віз, колода для гостріння сокири, лавка й діжка під ринвою. |
 | Огорожа | `fence_segment_lvl1.png`, `fence_segment_lvl2.png`, `fence_segment_lvl3.png` | Секції відповідають рівню воріт. |
 | Ворота · рівень 1 | `fence_gate_lvl1_closed.png` ↔ `fence_gate_lvl1_open.png` | Тин. |
 | Ворота · рівень 2 | `fence_gate_lvl1.png` ↔ `fence_gate_lvl2_open.png` | Частокіл. Файл із суцільною стулкою на диску має назву `fence_gate_lvl1.png`. |
@@ -73,13 +73,15 @@
 
 ## Інтерфейс і товари
 
-Квадратні слоти використовують `ui/card_frame_parchment.png`, портрети й події використовують `ui/card_frame_parchment_vertical.png`. Запаси, ремесла й ярмарок беруть іконки з `items/`. Дошки, будз, свіже м’ясо й набори кахлів мають текстові підписи без чужих іконок. Гаманцю відповідають `items/cut_coins.png`, `items/kreuzers.png` та `items/florins.png`. Дід використовує `characters/elder_idle.png` та `characters/elder_portrait.png` і відповідні варіанти із суфіксом `_winter`.
+Квадратні слоти використовують `ui/card_frame_parchment.png`, портрети й події використовують `ui/card_frame_parchment_vertical.png`. Запаси, ремесла й ярмарок беруть іконки з `items/`. Для дерева використано `items/logs.png`, для столярні й дощок `buildings/carpentry_bench.png`. Усі товари мають зображення в [itemArt.ts](src/render/itemArt.ts). Гарячі страви без власного спрайта позначені зображенням складника та значком тепла. Гаманцю відповідають `items/cut_coins.png`, `items/kreuzers.png` та `items/florins.png`. Дід використовує `characters/elder_idle.png` та `characters/elder_portrait.png` і відповідні варіанти із суфіксом `_winter`.
 
 ## Завантаження
 
+Перед запуском і збіркою `optimize-assets.mjs` готує 208 WebP у службовому каталозі. Довша сторона предметів обмежена 192 пікселями, персонажів і портретів 384, будівель 768. Чотири сезонні карти зберігають вихідний формат. Після переходу до нового сезону лишається одна карта в кеші. Оригінали в `public/assets/` не змінюються.
+
 PixiJS v8 завантажує спрайти через відносні URL `./assets/…` за потреби. Карта, кімната й HUD використовують спільний кеш оброблених спрайтів. Обробка обмежує роздільність текстури, видаляє майже біле тло, з’єднане з краями, і обрізає прозорі поля. Спрайти карти сортуються за вертикальною координатою опори. Вона ж задає центр еліпса вибору й контактної тіні.
 
-## Промпти для доданих асетів
+## Походження двох спрайтів із попередньої версії
 
 Обидва спрайти створено вбудованим ImageGen із прозорим тлом.
 

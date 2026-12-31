@@ -66,14 +66,14 @@ export class NameDialog {
     const children = childKinds.map(kind => `<div class="child-names">
       ${nameField(kind, childLabel[kind], kind === 'son' ? 'sons-names' : 'women-names')}
       <button type="button" data-add-name="${kind}">Ще одне ім’я</button></div>`).join('')
-    this.show('Початок нового життя (квітень 1841)', `
+    this.show('Квітень 1841 року. Над потічком', `
       <div class="hero-name-row">${nameField('hero', 'Ім’я героя', 'hero-names', true)}
         <button type="button" data-random-name>Випадкове ім’я</button>
       </div>
       <details><summary>Імена для майбутньої родини (за бажанням)</summary>
         ${nameField('spouse', 'Ім’я майбутньої дружини', 'women-names')}
         <div class="future-children">${children}</div>
-        <p>Порожні поля гра заповнить під час події. Тоді ім’я можна буде змінити.</p>
+        <p>Можна лишити ці поля порожніми й вибрати імена згодом.</p>
       </details>${saves}`, 'Почати гру', mandatory, data => {
       const names = (key: string) => data.getAll(key).map(value => normalizeName(String(value))).filter(Boolean)
       onStart(names('hero')[0], { spouse: names('spouse')[0] ?? '', daughter: names('daughter'), son: names('son') })

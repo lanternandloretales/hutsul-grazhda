@@ -35,7 +35,7 @@ try {
         window.pairs = pairedSprites.filter(key => !this.library.textures.has(key))
         window.sceneReady = true
       }
-      window.cabinReady = this.nodes.get('cabin').hasImage && this.nodes.get('cabin').halo?.some(copy => copy.visible)
+      window.cabinReady = this.nodes.get('cabin').hasImage && this.halo?.some(copy => copy.visible)
       const sleeping = args[0].hero.queue[0]?.sleepStart
       if (sleeping && !window.sleepStart) window.sleepStart = performance.now()
       if (!sleeping && window.sleepStart && !window.slept) window.slept = performance.now() - window.sleepStart
@@ -71,7 +71,7 @@ try {
   assert.deepEqual(await page.evaluate(() => window.pairs), [])
   await snap('01-camp')
   await click('[data-menu=build]')
-  await click('[data-site=tent]')
+  await click('.plan-art[data-site=tent]')
   await click('[data-action=sleep]')
   await loc('[data-sleep]:visible').waitFor()
   await expect(loc('[data-panel]')).toBeHidden()
@@ -83,7 +83,7 @@ try {
   assert.ok(ms > 2500 && ms < 3500)
   await expect(loc('[data-speed="0"]')).toHaveAttribute('aria-pressed', 'true')
   await click('[data-menu=build]')
-  await click('[data-site=tent]')
+  await click('.plan-art[data-site=tent]')
   await click('[data-action=sleep]')
   await click('[data-wake]')
   await expect(loc('[data-sleep]')).toBeHidden()
@@ -95,30 +95,34 @@ try {
   late.guest.phase = 'done'
   late.fireHours = 0
   late.plots.garden = { stage:'sown', readyAt: late.hours - 4 }
-  Object.assign(late.stock,{ logs:6, wood:11, stone:5, rope:2, water:4, herbs:3, bread:3, banosh:1 })
+  Object.assign(late.stock,{ wood:17, stone:5, rope:2, water:4, herbs:3, bread:3, banosh:1 })
   Object.assign(late.dynasty.skills, { axe:207, land:77, hearth:34, trade:12 })
   await load(late)
   await page.mouse.move(640, 498)
   await page.mouse.wheel(0,-440)
   await page.waitForTimeout(450)
   await click('[data-menu=build]')
-  await click('[data-site=cabin]')
+  await click('.plan-art[data-site=cabin]')
   await page.waitForFunction(() => window.cabinReady)
   await loc('[data-toast]').waitFor({state:'hidden'})
   await snap('02-cabin')
   await click('[data-inside]')
-  await click('[data-menu=home]')
+  await click('[data-menu=craft]')
   await click('[data-site=stove]')
   await loc('[data-action=lightStove]').waitFor()
   await snap('03-stove-off')
   await click('[data-action=lightStove]')
+  await expect(loc('[data-panel]')).toBeHidden()
+  await page.waitForFunction(()=>window.framesSeen.lit>0)
+  await click('[data-menu=craft]')
+  await click('[data-site=stove]')
   await expect(loc('[data-panel]')).toContainText('горить', { timeout: 15000 })
   await snap('04-stove-lit')
   const seen = await page.evaluate(() => window.framesSeen)
   console.log('stove frames',seen)
   assert.ok(seen.off && seen.lit && !seen.misses)
-  await click('[data-outside]')
-  await click('[data-hero]')
+  await click('[data-menu=home]')
+  await click('[data-hero] .portrait-card')
   await snap('05-skills')
   late.hours = 11 * 24 + 47
   late.stoveHours = 6

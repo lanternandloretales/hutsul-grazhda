@@ -1,5 +1,7 @@
+import { berryYield } from '../systems/garden'
 import type { ActionKey } from '../systems/actions'
 import type { GameState } from '../core/state'
+import { woodCapacity } from '../systems/hearth'
 import type { Inventory } from './inventory'
 
 export const crafts = {
@@ -27,19 +29,19 @@ export function kitchenTier({ dynasty, family }: GameState) {
 export function benefit(skill: Craft, level: number) {
   const n = level || 1
   return {
-    axe: 'Праця +' + 6 * n + '%, втома −' + 7 * n + '%, шанс на колоду ' + 8 * n + '%',
-    land: 'Збір +' + 8 * n + '%, шанс на додатковий врожай ' + 12 * n + '%',
+    axe: 'Праця +' + 6 * n + '%, втома −' + 7 * n + '%, шанс отримати більше дерева ' + 8 * n + '%',
+    land: 'Збір +' + 8 * n + '%, шанс на додаткові лісові дари ' + 12 * n + '%',
     hearth: 'Страви +' + 2 * n + ' ситості, ціна ремесел +' + 5 * n + '%',
     trade: 'Вигода в торзі ' + 5 * n + '%, запас корму на ' + 2 * n + ' год',
   }[skill]
 }
 export function craftFor(key: ActionKey): Craft | undefined {
   if (['sleep','restBench','eat','heal','warm','fuel','drawWater'].includes(key)) return
-  if (['till','sow','harvest','forage','gatherHay','pickMushrooms','pickApples','plantApple','collectHoney'].includes(key)) return 'land'
+  if (['till','sow','sowCorn','sowVegetables','waterPlot','harvest','forage','gatherHay','pickMushrooms','pickApples','plantApple','collectHoney'].includes(key)) return 'land'
   if (['buyHen','buyGoat','buySheep','buyPig','buyCow','buyHorse','buyDog','buyRooster','buyGoose',
     'adoptCat','feedHay','milkAnimals','shearSheep','collectEggs','butcherPig'].includes(key)) return 'trade'
   if (/^(cook|stove|weave|make|craft|buy)/.test(key) ||
-    ['bake','lightStove','millFlour','spin','saltBudz','smokeMeat','dryApples','forgeAxe','honeAxe',
+    ['bake','lightStove','millFlour','spin','saltBudz','smokeMeat','dryApples','dryMushrooms','ferment','forgeAxe','honeAxe',
       'upgradeBed','upgradeTable','upgradeChest','upgradeMysnyk'].includes(key)) return 'hearth'
   return 'axe'
 }
@@ -52,20 +54,20 @@ export function gain(skills: Skills, craft: Craft, amount: number, notify?: (tex
   const before = tier(skills[craft])
   skills[craft] += amount
   const level = tier(skills[craft])
-  if (level > before) notify?.(`Вітаємо! ${name} · ${crafts[craft]} · ${titles[level]} [Рів. ${level+1}] · ${benefit(craft, level)}`)
-  else notify?.(`+${amount} XP · ${crafts[craft]}`)
+  if (level > before) notify?.(`Вітаємо! ${name} здобуває звання «${titles[level]}» у вмінні «${crafts[craft]}». ${benefit(craft, level)}`)
+  else notify?.(`+${amount} XP — ${crafts[craft]}`)
 }
 
 const yields: Partial<Record<ActionKey, keyof Inventory>> = {
-  chop: 'logs', chopGrove: 'logs', split: 'wood', harvest: 'potato', forage: 'berries',
+  chop: 'wood', chopGrove: 'wood', forage: 'berries',
   pickMushrooms: 'mushrooms', pickApples: 'apples', collectHoney: 'honey',
 }
 export function practice(state: GameState, skills: Skills, key: ActionKey, hours: number, notify: (text: string) => void, name: string) {
   const craft = craftFor(key)
   if (!craft) return
   const level = tier(skills[craft])
-  const good = yields[key]
-  if (good && level && Math.random() < level * (craft === 'axe' ? .08 : .12)) state.stock[good]++
+  const good = key === 'forage' && !berryYield(state.hours) ? 'herbs' : yields[key]
+  if (good && (good !== 'wood' || state.stock.wood < woodCapacity(state)) && level && Math.random() < level * (craft === 'axe' ? .08 : .12)) state.stock[good]++
   gain(skills, craft, Math.min(24, Math.ceil(hours * 8)), text => {
     if (skills === state.dynasty.skills || text.startsWith('Вітаємо')) notify(text)
   }, name)

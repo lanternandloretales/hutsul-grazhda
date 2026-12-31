@@ -37,7 +37,7 @@ export class GameAudio {
   private season?: Season
   private stage?: PlotStage
   private invitations = new WeakSet<EventEntry>()
-  private announced = new WeakSet<EventEntry>()
+  private day?: number
   private danceUntil = 0
   private solemnUntil = 0
 
@@ -49,7 +49,7 @@ export class GameAudio {
     this.danceUntil = this.solemnUntil = 0
     this.stage = this.season = undefined
     this.invitations = new WeakSet()
-    this.announced = new WeakSet()
+    this.day = undefined
     this.setMix(settings)
   }
 
@@ -106,11 +106,6 @@ export class GameAudio {
     if (id === 'memorial') this.solemnUntil = now + 24
     else if (seasonalFeasts.some(feast => feast === id) || id === 'wedding' || id === 'christening' || id.startsWith('boundary'))
       this.danceUntil = now + 30
-    if (this.announced.has(entry) || !['polonyna', 'christmas', 'easter', 'wedding', 'memorial'].includes(id)) return
-    if (this.settings?.musicVolume && !this.settings.muted) {
-      this.announced.add(entry)
-      this.score.call(s, id === 'memorial')
-    }
   }
 
   update(state: GameState, frame: AudioFrame) {
@@ -124,7 +119,9 @@ export class GameAudio {
     // a completed house must not count as a new milestone.
     const actual = seasonAt(state.hours)
     const stage = state.plots.cabin.stage
-    const transition = this.season && this.season !== actual
+    const day = Math.floor(state.hours / 24)
+    const transition = this.season && (this.season !== actual || day !== this.day)
+    this.day = day
     // Loaded invitations stay silent until opened. New feasts and family events
     // sound on arrival, even when the player leaves the calendar closed.
     for (const entry of state.community.pending) {

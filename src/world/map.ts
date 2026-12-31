@@ -26,9 +26,10 @@ export const elderPlace = atPercent(44.3, 49.8)
 export const merchantPlace = atPercent(50, 50.8)
 export const forest = atPercent(19, 21)
 export const meadow = atPercent(53, 32)
+export const gardenIds = ['garden', 'garden2', 'garden3'] as const
 export const plots: Plot[] = [
   { id: 'cabin', name: 'Головне житло', use: 'cabin', ...atPercent(43, 79) },
-  { id: 'garden', name: 'Город', use: 'garden', ...atPercent(52, 89) },
+  ...gardenIds.map((id, i): Plot => ({ id, name: 'Грядка ' + (i+1), use: 'garden', ...atPercent(40 + 6*i, 87.8) })),
 ]
 export const trees: Point[] = [
   // Keep the original tree IDs for saved stumps and orders.
@@ -48,22 +49,22 @@ export const bushes: Point[] = [
 ]
 export const boulders = [atPercent(54, 70), atPercent(52, 63)]
 // Shaded ground on the painted western and upper forest margins.
-export const mushrooms = [atPercent(7, 37), atPercent(17.5, 22), atPercent(40, 16)]
+export const mushrooms = [atPercent(9.5, 42), atPercent(18.8, 30.3), atPercent(40, 25.7)]
 export const orchard = atPercent(29, 84)
-export const fenceSites = [atPercent(56, 74.5), atPercent(59, 74.8), atPercent(66, 75.3), atPercent(69, 75.6)]
+export const fenceSites = [atPercent(56.7, 73), atPercent(58.8, 73.8), atPercent(65.2, 76.2), atPercent(67.3, 77)]
 
 export const buildingSites = {
   bridge,
   well: atPercent(77, 51),
   cellar: atPercent(24, 61),
-  komora: atPercent(31, 34),
-  woodshed: atPercent(37, 42),
+  komora: atPercent(32, 74),
+  woodshed: atPercent(31, 80),
   haystack: atPercent(70, 41),
   apiary: atPercent(15, 66),
   stable: atPercent(60, 44),
   coop: atPercent(61.5, 57),
   smokehouse: atPercent(28.5, 51),
-  carpentry: atPercent(40, 36),
+  carpentry: atPercent(54, 76),
   dairy: atPercent(60, 30),
   forge: atPercent(71, 59),
   banya: atPercent(78, 66),
@@ -74,7 +75,7 @@ export const buildingSites = {
   cart: atPercent(60, 85),
   chopping: atPercent(37, 68),
   bench: atPercent(52.5, 65),
-  barrel: atPercent(23, 48),
+  barrel: atPercent(48.6, 80.2),
 }
 export type BuildingId = keyof typeof buildingSites
 export const buildingIds = Object.keys(buildingSites) as BuildingId[]

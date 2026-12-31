@@ -13,9 +13,9 @@ export const paths = { work: 'Робота', craft: 'Ремесло', literacy: 
 export type ChildPath = keyof typeof paths
 
 export const traits = {
-  swift: { name: 'Проворність', pace: 1.2, vigor: -.3, line: 'Цю роботу зроблю хутко.' },
+  swift: { name: 'Проворність', pace: 1.2, vigor: -.3, line: 'Доки сонце за смереку зайде, я вже й упораюся.' },
   sturdy: { name: 'Витривалість', pace: 1.06, vigor: 1, line: 'Дайте мені роботу, що потребує міцних рук.' },
-  patient: { name: 'Терплячість', pace: .98, vigor: .7, line: 'Робота буде добра, як робити її з терпінням.' },
+  patient: { name: 'Терплячість', pace: .98, vigor: .7, line: 'Я не кваплюся. Хочу, щоб зроблене служило довго.' },
   careful: { name: 'Обережність', pace: .94, vigor: 1.3, line: 'Спершу гляну, чи все до ладу.' },
 } as const
 export type Trait = keyof typeof traits

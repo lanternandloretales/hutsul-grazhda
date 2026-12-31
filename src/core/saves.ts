@@ -1,3 +1,5 @@
+import { errands, type Errand } from '../systems/market'
+import { persist, read, reconcile } from '../platform/storage'
 import { newSkills, craftKeys } from '../entities/mastery'
 import { newGame, speeds, type GameState, type VisitPhase } from './state'
 import { goods, edibleGoods, tableFoods, newGoods, type Good } from '../entities/inventory'
@@ -74,6 +76,7 @@ function decodeStepFour(state: GameState, input: Record<string, unknown>) {
   if (elder.rememberAt !== undefined) state.elder.rememberAt = number(elder.rememberAt)
   if (state.elder.home === 'deceased' || state.elder.introduced && state.elder.visit === 'intro') delete state.elder.visit
   const community = { ...state.community, ...record(input.community) }
+  if (community.tolokaSeason !== undefined) state.community.tolokaSeason = number(community.tolokaSeason,0,1e9,true)
   if (community.wildlifeSeason !== undefined) state.community.wildlifeSeason = number(community.wildlifeSeason, 0, 1e9, true)
   if (community.lastStoryAt !== undefined) state.community.lastStoryAt = number(community.lastStoryAt, 0, state.hours)
   if (community.announced !== undefined) state.community.announced = list(community.announced,64).map(value => {
@@ -112,7 +115,8 @@ function decodeStepFour(state: GameState, input: Record<string, unknown>) {
     // A corrupt date must never drive an unbounded synchronous "wait for fair".
     const arrivesAt = Math.round(number(trip.arrivesAt, 0, state.hours + 24 + 1e-8) * 60) / 60
     const returnsAt = Math.round(number(trip.returnsAt, arrivesAt - 1e-8, arrivesAt + 24 + 1e-8) * 60) / 60
-    if (returnsAt > state.hours) state.market.trip = { traveler, arrivesAt, returnsAt }
+    if (returnsAt > state.hours) state.market.trip = { traveler, arrivesAt, returnsAt,
+      errand: trip.errand === undefined ? undefined : choice(trip.errand, Object.keys(errands) as Errand[]) }
   }
 }
 
@@ -154,7 +158,7 @@ function decodeStepFive(state: GameState, input: Record<string, unknown>) {
   const level = (key: 'musicVolume' | 'ambienceVolume' | 'sfxVolume') =>
     stored[key] === undefined ? Math.min(1, state.settings[key] * legacy) : number(stored[key], 0, 1)
   state.settings = {
-    freeTime: flag(settings.freeTime), muted: flag(settings.muted),
+    vibration: flag(settings.vibration), freeTime: flag(settings.freeTime), muted: flag(settings.muted),
     musicVolume: level('musicVolume'), ambienceVolume: level('ambienceVolume'), sfxVolume: level('sfxVolume'),
     contrast: number(settings.contrast, 0, .4), goalCollapsed: flag(settings.goalCollapsed),
     sharpness: number(settings.sharpness, 0, 1),
@@ -218,8 +222,8 @@ function migrateChronicle(state: GameState) {
   state.chronicle = []
   writeChronicle(state, `${state.hero.name} оселився біля потічка. Тут почалася історія роду.`, Math.min(state.hours, 8))
   const stage = state.plots.cabin.stage
-  if (Object.hasOwn(dwelling, stage)) writeChronicle(state, `Збережена віха житла · ${dwelling[stage as DwellingPhase].label}.`)
-  if (state.family.spouse) writeChronicle(state, `Родина з попереднього збереження · ${state.hero.name} і ${state.family.spouse}.`)
+  if (Object.hasOwn(dwelling, stage)) writeChronicle(state, `Збережена віха житла — ${dwelling[stage as DwellingPhase].label}.`)
+  if (state.family.spouse) writeChronicle(state, `Родина з попереднього збереження — ${state.hero.name} і ${state.family.spouse}.`)
   if (state.elder.introduced) writeChronicle(state, 'Родина вже познайомилася з Дідом.')
   if (state.elder.endorsed) writeChronicle(state, 'Дід поручився за господарство перед громадою.')
   for (const child of state.family.children) {
@@ -230,13 +234,13 @@ function migrateChronicle(state: GameState) {
       writeChronicle(state, `${child.name} досягає повноліття.`, adulthood)
     }
     state.dynasty.children.push(profile)
-    writeChronicle(state, `${child.kind === 'daughter' ? 'Народилася донька' : 'Народився син'} · ${child.name}.`, child.bornAt)
+    writeChronicle(state, `${child.kind === 'daughter' ? 'Народилася донька' : 'Народився син'} — ${child.name}.`, child.bornAt)
   }
   for (const id of communityEvents) {
     const event = state.community.decisions[id]
     if (!event) continue
     const option = eventOptions(state, id).find(choice => choice.id === event.choice)
-    writeChronicle(state, option ? `${eventTitle(state, id)} · ${option.label}.` : eventTitle(state, id), event.at)
+    writeChronicle(state, option ? `${eventTitle(state, id)} — ${option.label}.` : eventTitle(state, id), event.at)
   }
   state.chronicle.sort((a, b) => a.at - b.at)
 }
@@ -251,7 +255,8 @@ function parseSave(json: string) {
 
 function decodeState(input: Record<string, unknown>): GameState {
   const legacy = input.version === 1
-  const separated = input.version === 7
+  const unified = input.version === 9 || input.version === 8
+  const separated = unified || input.version === 7
   const stepFive = separated || input.version === 6
   const stepFour = stepFive || input.version === 5
   const current = stepFour || input.version === 4
@@ -267,19 +272,24 @@ function decodeState(input: Record<string, unknown>): GameState {
   if (!Number.isInteger(state.money * 4)) throw invalid()
   state.fireHours = state.fireRemoved ? 0 : number(input.fireHours)
   state.barrelWater = number(input.barrelWater ?? 0, 0, barrelCapacity)
-  state.gardenWatered = flag(input.gardenWatered ?? false)
+  state.damp = flag(input.damp ?? false)
+  const cat = record(input.cat ?? {})
+  if (cat.name !== undefined) state.cat.name = name(cat.name)
+  if (cat.choice !== undefined) state.cat.choice = choice(cat.choice, ['guard','follow'] as const)
   const stock = record(input.stock)
   for (const good of Object.keys(goods) as Good[]) {
     if (!modern && ['mushrooms', 'apples', 'hay', 'water'].includes(good)) continue
     if (stock[good] === undefined && (newGoods as readonly Good[]).includes(good)) continue
-    const count = good === 'wood' ? stock.wood ?? stock.firewood : stock[good]
-    state.stock[good] = number(count, 0, good === 'hay' ? hayCapacity : 1e9, true)
+    if (good !== 'wood') state.stock[good] = number(stock[good], 0, good === 'hay' ? hayCapacity : 1e9, true)
   }
-  // Earlier releases used brush and wood. Only canonical inventory keys are written back.
-  for (const amount of [stock.brush, stock.brushwood]) {
-    if (amount !== undefined) state.stock.wood = Math.min(1e9, state.stock.wood + number(amount, 0, 1e9, true))
+  // Decode aliases exactly once. A full old stack remains usable above today's gathering limit.
+  const timber = ['wood','logs','firewood','brush','brushwood','wetWood','hardwood']
+  if (timber.every(key => stock[key] === undefined)) throw invalid()
+  state.stock.wood = timber.reduce((sum, key) => sum + number(stock[key] ?? 0, 0, key === 'wood' ? 7e9 : 1e9, true), 0)
+  const oven = record(input.oven ?? {})
+  for (const key of ['bread','banosh','kulesha'] as const) if (oven[key] !== undefined) {
+    state.oven[key] = Math.min(state.stock[key], number(oven[key], 0, 1e9, true))
   }
-  if (!stepFour) state.stock.wood = Math.min(1e9, state.stock.wood + number(stock.wetWood ?? 0, 0, 1e9, true))
   const hero = record(input.hero)
   const stats = record(hero.needs)
   const heroPosition = point(hero.position)
@@ -313,12 +323,13 @@ function decodeState(input: Record<string, unknown>): GameState {
   for (const need of Object.keys(needs) as Need[]) state.hero.needs[need] = number(stats[need], 0, 100)
   state.hero.queue = list(hero.queue, 12).flatMap((value): Order[] => {
     const job = record(value)
+    if (job.action === 'split') return [] // costs were paid on completion only
     if (!stepFour && typeof job.action === 'string' && retiredActions.includes(job.action)) return []
     let action = choice(job.action, Object.keys(actions) as ActionKey[])
     if (typeof job.automatic !== 'boolean') throw invalid()
     const target = choice(job.target, Object.keys(sites).filter(id => id !== 'guest'))
     if (!separated && action === 'chop' && target.startsWith('tree-') && groveIndices.includes(Number(target.slice(5)))) action = 'chopGrove'
-    const order: Order = { action, target, automatic: job.automatic, progress: number(job.progress, 0, actions[action].hours) }
+    const order: Order = { action, target, automatic: job.automatic, progress: action === 'cookMushrooms' && !unified ? number(job.progress, 0, 1) * actions.cookMushrooms.hours : number(job.progress, 0, actions[action].hours) }
     if (target === 'fire' && action === 'bake') {
       order.action = 'cookKulesha'
       order.progress *= actions.cookKulesha.hours / actions.bake.hours
@@ -335,6 +346,7 @@ function decodeState(input: Record<string, unknown>): GameState {
   if (state.hero.queue[0]?.automatic) state.hero.queue.shift()
   const parcels = record(input.plots)
   for (const plot of plots) {
+    if (parcels[plot.id] === undefined && ['garden2','garden3'].includes(plot.id)) continue
     const saved = record(parcels[plot.id])
     if (!separated && plot.id === 'cabin' && (saved.stage === 'kurenFrame' || saved.stage === 'kuren')) {
       state.camp = saved.stage
@@ -343,6 +355,12 @@ function decodeState(input: Record<string, unknown>): GameState {
     const stages: PlotStage[] = plot.use === 'garden' ? ['tilled', 'sown']
       : modern ? Object.keys(dwelling) as DwellingPhase[] : ['foundation', 'walls', 'rafters', 'roof']
     state.plots[plot.id] = { stage: choice(saved.stage, [...clearing, ...stages]), readyAt: number(saved.readyAt) }
+    const parcel = state.plots[plot.id]
+    if (parcel.stage === 'sown') {
+      parcel.crop = choice(saved.crop ?? 'potato', ['potato', 'vegetables', 'corn'] as const)
+      if (flag(saved.watered ?? (plot.id === 'garden' && input.gardenWatered === true))) parcel.watered = true
+      if (!unified) parcel.readyAt = Math.min(parcel.readyAt, state.hours + (parcel.watered ? 12 : 16))
+    }
   }
   if (!modern && state.plots.cabin.stage === 'empty' && state.hero.queue.some(job => job.target === 'cabin' && job.action === 'foundation')) {
     state.plots.cabin.stage = 'hutFooting'
@@ -419,6 +437,8 @@ function decodeState(input: Record<string, unknown>): GameState {
       gear: choice(room.gear, owned), cradle: choice(room.cradle, owned), loomDeployed: flag(room.loomDeployed),
     }
     if (state.furnishings.loomDeployed && (state.houseLevel !== 2 || !state.furnishings.loom)) throw invalid()
+    // Saves v4–7 store identities by slot, never pixels. Rebind the old default
+    // order to the new eaves and work sites. Preserve custom permutations.
     state.yardPropSlots = list(input.yardPropSlots ?? state.yardPropSlots, yardPropSlots.length, true)
       .map(value => value === null ? null : choice(value, yardProps))
     if (!state.yardPropSlots.includes(null) || yardProps.some(prop => !state.yardPropSlots.includes(prop))) throw invalid()
@@ -444,22 +464,26 @@ function decodeState(input: Record<string, unknown>): GameState {
   else {
     // Preserve an existing engagement or marriage while introducing the mentor to older saves.
     state.elder.endorsed = !!(state.family.spouse || state.family.courtship)
-    state.hero.queue = state.hero.queue.filter(job => {
-      if (job.action !== 'split' || job.target !== 'fire') return true
-      if (!state.buildings.chopping) return false
-      job.target = 'chopping'
-      job.progress = 0
-      return true
-    })
   }
   if (stepFive) decodeStepFive(state, input)
   else migrateChronicle(state)
   return state
 }
 
+let lastWrite = 0
+export async function restoreSaves() {
+  const dates = await Promise.all(saveIds.map(id => reconcile(key(id), raw => {
+    const input = parseSave(raw)
+    decodeState(input)
+    return number(input.savedAt ?? 0, 0, Number.MAX_SAFE_INTEGER, true)
+  })))
+  lastWrite = Math.max(lastWrite, ...dates)
+}
+
 export function save(id: SaveId, state: GameState, title = '') {
   const slotName = id === 'auto' ? '' : name(title, true)
-  localStorage.setItem(key(id), JSON.stringify(slotName ? { ...state, slotName } : state))
+  lastWrite = Math.max(Date.now(), lastWrite + 1)
+  persist(key(id), JSON.stringify({ ...state, savedAt: lastWrite, slotName: slotName || undefined }))
 }
 
 export function clearAutosave() {
@@ -467,7 +491,7 @@ export function clearAutosave() {
 }
 
 export function load(id: SaveId): GameState | undefined {
-  const content = localStorage.getItem(key(id))
+  const content = read(key(id))
   return content === null ? undefined : decode(content)
 }
 
@@ -484,18 +508,18 @@ export function migrateAutosave() {
 
 export function slotInfo(id: SaveId) {
   try {
-    const raw = localStorage.getItem(key(id))
+    const raw = read(key(id))
     if (raw === null) return { available: false, description: 'Порожньо' }
     const input = parseSave(raw)
     const state = decodeState(input)
     const title = id === 'auto' ? undefined : input.slotName
     const date = calendar(state.hours)
     const stage = state.plots.cabin.stage
-    const home = stage === 'roof' && state.houseLevel === 2 ? 'Добротна хата · світлиця'
+    const home = stage === 'roof' && state.houseLevel === 2 ? 'Добротна хата — світлиця'
       : dwellingPhase(stage) ? dwelling[stage].label
       : state.camp !== 'packed' ? camps[state.camp].label : 'Ділянка'
     const family = 1 + Number(!!state.family.spouse) + state.family.children.length - Number(state.dynasty.currentHeir !== undefined)
-    const description = `${date.season} · ${date.date} · ${date.time}\n${home}\nРодина · ${family} ос. · ${state.money.toLocaleString('uk-UA')} кр.`
+    const description = `${date.season} — ${date.date} — ${date.time}\n${home}\nРодина — ${family} ос. — ${state.money.toLocaleString('uk-UA')} кр.`
     return { available: true, hero: state.hero.name, description, title: typeof title === 'string' ? title.slice(0, nameLimit) : '' }
   } catch { return { available: false, description: 'Недоступне збереження' } }
 }

@@ -3,7 +3,7 @@ import type { Season } from '../core/calendar'
 import type { GameState } from '../core/state'
 import { sitePosition } from '../systems/actions'
 import { dwellingPhase } from '../systems/construction'
-import { boulders, buildingIds, fire, isYardProp, mapSize, plots, tent, trails, trees, type Point } from '../world/map'
+import { gardenIds, boulders, buildingIds, fire, isYardProp, mapSize, plots, tent, trails, trees, type Point } from '../world/map'
 import { generator } from './terrain'
 
 const rapids = [
@@ -26,7 +26,7 @@ export function channelAt(y: number) {
 type Kind = 'trail' | 'slope' | 'litter'
 type Patch = Point & { kind: Kind; seed: number }
 export function slopeFootprints(state: GameState) {
-  return [state.camp, state.fireRemoved, state.plots.cabin.stage, state.plots.garden.stage, state.yardPropSlots.join(),
+  return [state.camp, state.fireRemoved, state.plots.cabin.stage, ...gardenIds.map(id => Number(['tilled','sown'].includes(state.plots[id].stage))), state.yardPropSlots.join(),
     ...buildingIds.map(id => Number(state.buildings[id] > 0))].join('|')
 }
 
@@ -199,6 +199,8 @@ export class SlopeClutter {
   private readonly source: CanvasSource
   private readonly patches: Patch[]
   private key = ''
+  private painted?: Season
+  private patchesCanvas = document.createElement('canvas')
 
   constructor(ground: Container, private readonly width: number, private readonly height: number) {
     this.canvas.width = width * detailScale
@@ -211,13 +213,20 @@ export class SlopeClutter {
 
   update(state: GameState, season: Season, footprints: string) {
     const cabin = state.plots.cabin.stage
-    const garden = state.plots.garden.stage
     const key = season + footprints
     if (key === this.key) return
     this.key = key
     const ctx = this.ctx
-    ctx.clearRect(0, 0, this.width, this.height)
-    for (const patch of this.patches) paintPatch(ctx, patch, season)
+    if (season !== this.painted) {
+      this.patchesCanvas.width = this.canvas.width
+      this.patchesCanvas.height = this.canvas.height
+      const cached = this.patchesCanvas.getContext('2d')!
+      for (const patch of this.patches) paintPatch(cached, patch, season)
+      this.painted = season
+    }
+    ctx.resetTransform()
+    ctx.clearRect(0, 0, this.canvas.width, this.canvas.height)
+    ctx.drawImage(this.patchesCanvas,0,0)
     ctx.setTransform(detailScale, 0, 0, detailScale, 0, 0)
     ctx.globalAlpha = 1
     ctx.globalCompositeOperation = 'destination-out'
@@ -230,7 +239,7 @@ export class SlopeClutter {
     if (!state.fireRemoved) erase(fire, 25, 10)
     if (state.camp !== 'packed') erase(tent, 88, 32, -8)
     if (dwellingPhase(cabin)) erase(plots[0], cabin === 'fortress' ? 231 : 190, cabin === 'fortress' ? 76 : 65, -9)
-    if (garden === 'tilled' || garden === 'sown') erase(plots[1], 82, 34, -12)
+    for (const plot of plots) if (plot.use === 'garden' && ['tilled','sown'].includes(state.plots[plot.id].stage)) erase(plot, 82, 34, -12)
     for (const id of buildingIds) {
       if (state.buildings[id]) erase(sitePosition(state, id), isYardProp(id) ? 39 : 107, id === 'bridge' ? 38 : 40, -7)
     }

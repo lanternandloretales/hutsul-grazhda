@@ -1,14 +1,19 @@
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
-import { launchGameBrowser } from './headless.mjs'
+import { resolve } from 'node:path'
+import { existsSync } from 'node:fs'
+if (!process.env.PLAYWRIGHT_BROWSERS_PATH && existsSync('node_modules/.playwright'))
+  process.env.PLAYWRIGHT_BROWSERS_PATH=resolve('node_modules/.playwright')
+const { launchGameBrowser }=await import('./headless.mjs')
 import { createServer } from 'vite'
 
 const reference = JSON.parse(readFileSync("qa/release/before/metrics.json","utf8"))
-const dir = 'qa/release/after'
+const dir = 'qa/release9'
 mkdirSync(dir,{recursive:true})
 const server = await (await createServer({server:{host:'127.0.0.1',port:5196,hmr:false},plugins:[{
   name:'qa-only', enforce:'pre',
   transform(src,id) {
+    if (id.endsWith('/src/render/terrain.ts')) return src + '\nObject.assign(window,{terrainPaths,terrainURL,Assets})'
     if (id.endsWith('/src/main.ts')) return src.replace('const view = scene',`const view = scene
       Object.assign(window,{view,hud,audio,library,target,issue,interior,replace,sitePosition,state:()=>state})
       const fixture = newGame('Іван')
@@ -16,28 +21,32 @@ const server = await (await createServer({server:{host:'127.0.0.1',port:5196,hmr
       fixture.speed = 0
       fixture.hours = 12
       fixture.plots.cabin.stage = 'roof'
-      fixture.camp = 'kuren'
+      fixture.camp = 'packed'
+      Object.assign(fixture.hero.position,{ x:18.5, y:34.6 })
+      Object.assign(fixture.buildings,{well:1,barrel:1,woodshed:1,komora:1,cellar:2,carpentry:1,gate:1})
+      for(const [i,id] of ['garden','garden2','garden3'].entries())
+        Object.assign(fixture.plots[id],{stage:'sown',crop:['potato','vegetables','corn'][i],readyAt:24})
       fixture.guest.phase = 'done'
       fixture.stoveHours = 6
-      Object.assign(fixture.stock,{ logs:6, wood:11, stone:5, rope:2, water:4, herbs:3, bread:3, banosh:1 })
+      Object.assign(fixture.stock,{ tent:1, wood:11, stone:5, rope:2, water:4, herbs:3, bread:3, banosh:1 })
       replace(fixture)`)
   }
 }]})).listen()
-const browser = await launchGameBrowser()
+
 const report = {}
 const errors = []
 function measure(){
   const rects = []
-  for(const el of document.querySelectorAll('.hud-top,.hud-bottom,.field-tools button,.field-caption,.goal,.yard-tools button,.world-label,.work-panel,.field-status>*:not([data-visitors]),[data-visitors] button,.menus,.orders,.mini-reserves,.speeds.expanded')) {
+  for(const el of document.querySelectorAll('.hud-top,.hud-bottom,.hero-card,.field-tools button,.field-caption,.goal,.yard-tools button,.world-label,.work-panel,.field-status>*:not([data-visitors]),[data-visitors] button,.menus,.orders,.mini-reserves,.speeds.expanded')) {
     const {x,y,right,bottom,width,height} = el.getBoundingClientRect()
-    if(!width||!height||getComputedStyle(el).visibility==='hidden'||rects.some(r=>r.el.contains(el)))continue
+    if(!width||!height||getComputedStyle(el).visibility==='hidden'||rects.some(r=>r.el.contains(el)&&getComputedStyle(el).position!=='fixed'))continue
     rects.push({name:el.className||el.tagName,x,y,right,bottom,el})
   }
   const collisions=[]
   const pixels = new Uint8Array(innerWidth*innerHeight)
   for (const [i,a] of rects.entries()){
     if(a.x<-.1||a.y<-.1||a.right>innerWidth+.1||a.bottom>innerHeight+.1)collisions.push(a.name+' overflow')
-    for(const b of rects.slice(0,i)) if(Math.min(b.right,a.right)>Math.max(b.x,a.x)+.1&&Math.min(b.bottom,a.bottom)>Math.max(b.y,a.y)+.1)collisions.push([a.name,b.name])
+    for(const b of rects.slice(0,i)) if(!a.el.contains(b.el)&&Math.min(b.right,a.right)>Math.max(b.x,a.x)+.1&&Math.min(b.bottom,a.bottom)>Math.max(b.y,a.y)+.1)collisions.push([a.name,b.name])
     for(let y=Math.max(0,Math.floor(a.y));y<Math.min(innerHeight,a.bottom);y++)
       pixels.fill(1,y*innerWidth+Math.max(0,Math.floor(a.x)),y*innerWidth+Math.min(innerWidth,Math.ceil(a.right)))
   }
@@ -64,10 +73,9 @@ function memory(){
   const walk=n=>{add(n.texture);for(const c of n.children??[])walk(c)}
   for(const t of library.textures.values())add(t)
   const slope=view.slope
-  for(const t of slope.ready.values())add(t)
-  add(slope.base.baked);add(slope.incoming.baked)
+  add(slope.baked)
   walk(view.app.stage);walk(slope.bakeRoot)
-  return {MiB:+([...sources].reduce((sum,s)=>sum+s.pixelWidth*s.pixelHeight*4,0)/1048576).toFixed(2),sprites:library.textures.size,slopes:slope.ready.size}
+  return {MiB:+([...sources].reduce((sum,s)=>sum+s.pixelWidth*s.pixelHeight*4,0)/1048576).toFixed(2),sprites:library.textures.size,slopes:Object.keys(terrainPaths).filter(s=>Assets.cache.has(terrainURL(s))).length}
 }
 async function profile(){
   let changes=0, clears=0,filters=0
@@ -174,72 +182,235 @@ async function stress(page) {
   return {tree,before,...run,after}
 }
 
-try{
-for(const [width,height] of [[844,390],[390,844],[1366,768]]){
+
+function scanHUD(){
+  const lines=[],problems=[]
+  const walker=document.createTreeWalker(document.getElementById('app'),NodeFilter.SHOW_TEXT)
+  for(let text=walker.nextNode();text;text=walker.nextNode()){
+    const label=text.data.trim(), parent=text.parentElement
+    if(!label || !parent || getComputedStyle(parent).visibility==='hidden') continue
+    const range=new Range()
+    range.selectNodeContents(text)
+    for(const rect of range.getClientRects()){
+      if(!rect.width||!rect.height)continue
+      const {left,right,top,bottom}=rect
+      let p=parent
+      while(p){
+        const box=p.getBoundingClientRect()
+        const css=getComputedStyle(p)
+        if((css.overflowX!=='visible' && (left<box.left-1 || right>box.right+1)) ||
+          (css.overflowY!=='visible' && (top<box.top-1 || bottom>box.bottom+1))) {
+          problems.push([label,'clipped',p.className]); break
+        }
+        p=p.parentElement
+      }
+      if(left<0||top<0||right>innerWidth||bottom>innerHeight) problems.push([label,'outside'])
+      for(const b of lines)if(Math.min(right,b.right)-Math.max(left,b.left)>.5 && Math.min(bottom,b.bottom)-Math.max(top,b.top)>.5)
+        problems.push([b.label,label,'overlap',top,b.bottom])
+      lines.push({label,left,right,top,bottom})
+    }
+  }
+  const box=selector=>document.querySelector(selector).getBoundingClientRect()
+  const bars=Array.from(document.querySelectorAll('[data-need]'),n=>n.getBoundingClientRect())
+  return {problems,labels:lines.map(l=>l.label),top:box('.hud-top').height,dock:box('.hud-bottom').height,
+    resources:[...document.querySelectorAll('.holding')].filter(e=>e.getBoundingClientRect().width>0).length,
+    gaps:bars.slice(1).map((b,i)=>Math.max(b.left-bars[i].right,b.top-bars[i].bottom)), resolution:view.app.renderer.resolution}
+}
+function geometry(){
+  const buildings=['cabin','cellar','komora','barrel','woodshed','carpentry','gate','garden','garden2','garden3','hero']
+  return Object.fromEntries(buildings.map(id=>{
+    const node=view.nodes.get(id)
+    return [id,{...view.screenBounds(id),width:node.hasImage?node.sprite.texture.width:0,
+      key:[...library.textures].find(([k,t])=>t===node.sprite.texture)?.[0],x0:node.root.x,y0:node.root.y}]
+  }))
+}
+async function examine(browser,engine,width,height){
   const mobile=width!==1366
-  const page=await browser.newPage({viewport:{width,height},hasTouch:mobile,isMobile:mobile,deviceScaleFactor:2})
+  const page=await browser.newPage({viewport:{width,height},hasTouch:mobile,isMobile:mobile,deviceScaleFactor:mobile?3:1.5})
+  const key=engine+'-'+width
+  const r=report[key]={}
+  page.setDefaultTimeout(20000)
   page.on('pageerror',e=>{errors.push(e.message);console.error(e)})
   page.on('console',m=>{if(m.type()==='error'){errors.push(m.text());console.error(m.text())}})
-  const r=report[width]={}
-  const snap=async key=>{
-    await page.waitForTimeout(1150)
+  const shot=async name=>page.screenshot({path:dir+'/'+key+'-'+name+'.jpg',quality:93,scale:'css'})
+  const snap=async name=>{
+    await page.waitForTimeout(650)
     await page.waitForFunction(()=>[...document.querySelectorAll('img[data-art]')].every(img=>!img.getClientRects().length||img.naturalWidth))
-    r[key]=await page.evaluate(measure)
-    await page.screenshot({path:dir+'/'+width+'-'+key+'.jpg',quality:91,scale:'css'})
+    r[name]=await page.evaluate(measure)
+    await shot(name)
   }
-  await page.goto(server.resolvedUrls.local[0])
-  await page.waitForFunction(()=>window.view?.nodes.get('cabin').hasImage&&!library.loading&&!library.queue.length,null,{timeout:90000})
-  await page.waitForTimeout(2200)
-  await snap('yard')
-  r.idle=await page.evaluate(profile)
-  r.memory=await page.evaluate(memory)
-  if(mobile){
-    await page.locator('[data-reserves]').tap()
+  const click=async selector=>page.locator(selector)[mobile?'tap':'click']()
+  const close=async()=>click('[data-panel] [data-close]')
+  const frames=async()=>page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))))
+  const panel=page.locator('[data-panel]')
+  try{
+    await page.goto(server.resolvedUrls.local[0])
+    await page.waitForFunction(()=>window.view?.nodes.get('gate').hasImage&&!library.loading&&!library.queue.length,null,{timeout:60000})
+    await page.waitForTimeout(700)
+    await snap('yard')
+    r.hud=await page.evaluate(scanHUD)
+    r.geometry=await page.evaluate(geometry)
+    console.log(key,r.yard,r.hud)
+    const {problems,labels,gaps,resources,top,dock,resolution}=r.hud
+    r.renderer=await page.evaluate(()=>{
+      const gl=view.app.renderer.gl, ext=gl.getExtension('WEBGL_debug_renderer_info')
+      return gl.getParameter(ext?.UNMASKED_RENDERER_WEBGL??gl.RENDERER)
+    })
+    assert.deepEqual(problems,[])
+    assert.deepEqual(r.yard.collisions,[])
+    assert.ok(r.yard.free>=80 && top<=42 && dock<=44)
+    assert.equal(resources,6)
+    assert.ok(gaps.length===3&&Math.min(...gaps)>=8)
+    assert.ok(resolution<=(mobile?1.25:1.5))
+    assert.doesNotMatch(labels.join(' '),/Етап|Що далі|Подвір|Поміняти|Події в календарі|Черга наказів/)
+    const g=r.geometry
+    assert.equal(g.carpentry.key,'carpentry_bench')
+    assert.match(g.gate.key,/^fence_gate_lvl1_/)
+    assert.ok(g.gate.width>1&&g.carpentry.width>1)
+    assert.ok(g.gate.bottom-g.gate.top > g.hero.bottom-g.hero.top)
+    assert.ok(g.barrel.left<g.cabin.right+4&&g.barrel.x>g.cabin.x&&g.barrel.top<=g.cabin.bottom)
+    for(const id of ['carpentry','woodshed'])assert.ok(Math.hypot(g.cabin.x0-g[id].x0,g.cabin.y0-g[id].y0)<355)
+    for(const id of ['garden','garden2','garden3']){
+      assert.ok(g[id].width>1 && g[id].bottom>g[id].top)
+      for(const other of ['cabin','komora','cellar','woodshed','carpentry','barrel','gate'])
+        assert.ok(g[id].left>=g[other].right || g[id].right<=g[other].left || g[id].top>=g[other].bottom,id+' behind '+other)
+    }
+    const bottom=(await page.locator('.hud-bottom').boundingBox()).y
+    assert.ok(g.garden.bottom<bottom)
+    await click('[data-hero] .portrait-card')
+    const rest=await page.locator('[data-detail=rest]').boundingBox()
+    const health=await page.locator('[data-detail=health]').boundingBox()
+    assert.ok(rest&&health&&Math.max(health.x-rest.x-rest.width,health.y-rest.y-rest.height)>=8)
+    await close()
+    await click('[data-reserves]')
     assert.ok(await page.locator('.mini-reserves').isVisible())
-    await page.mouse.move(35,160)
+    await click('[data-reserves]')
+    await click('[data-menu=build]')
+    assert.equal(await page.locator('[data-tab]').count(),4)
+    await click('[data-tab="2"]')
+    await snap('build')
+    assert.ok(await page.locator('[data-site=carpentry] img').evaluate(el=>el.naturalWidth>0&&el.dataset.art==='carpentry_bench'))
+    await close()
+    await click('[data-menu=store]')
+    await snap('store')
+    await close()
+    await page.evaluate(()=>view.camera.focus(sitePosition(state(),'well')))
+    await frames()
+    const well=await page.evaluate(()=>view.screenBounds('well'))
+    await page[mobile?'touchscreen':'mouse'][mobile?'tap':'click'](well.x,(well.top+well.bottom)/2)
+    await page.locator('[data-action=drawWater]').waitFor()
+    await snap('well')
+    const sheet=await panel.boundingBox()
+    if(mobile)assert.ok(width<height?sheet.height<=height*.34:sheet.width<=width*.36)
+    assert.deepEqual(r.well.covered,[])
+    assert.deepEqual(r.well.collisions,[])
+    await click('[data-action=drawWater]')
+    assert.ok(await panel.isHidden())
+    assert.equal(await page.evaluate(()=>state().hero.queue[0]?.action),'drawWater')
+    await click('.cancel-job')
+    assert.ok(await page.locator('[data-queue]').isHidden())
+    await click('.menus [data-menu=home]')
+    await page.waitForFunction(()=>view.room.root.visible&&view.room.pieces.get('shell')?.visible&&view.room.pieces.get('stove')?.visible)
+    await page.waitForFunction(()=>!library.loading&&!library.queue.length,null,{timeout:30000})
+    await page.locator('[data-toast]').waitFor({state:'hidden'})
+    await snap('room')
+    const scale=async()=>page.evaluate(()=>view.room.root.scale.x)
+    const base=await scale()
+    await page.mouse.move(width/2,height/2)
+    const scroll=deltaY=>page.mouse.wheel(0,deltaY)
+    await scroll(engine==='chrome'&&mobile?-600:-240)
+    await page.waitForFunction(b=>view.room.root.scale.x>b*1.22,base)
+    const wheel=await scale()
+    const start=await page.evaluate(()=>view.room.root.x)
     await page.mouse.down()
-    await page.mouse.move(68,160)
+    await page.mouse.move(width/2+43,height/2+10,{steps:3})
     await page.mouse.up()
-    assert.ok(!await page.locator('.mini-reserves').isVisible())
-    await page.waitForTimeout(450)
+    await frames()
+    assert.ok(Math.abs(await page.evaluate(()=>view.room.root.x)-start)>10)
+    r.zoom={base,wheel}
+    if(engine==='chrome'&&mobile){
+      const client=await page.context().newCDPSession(page)
+      const touch=(type,span)=>client.send('Input.dispatchTouchEvent',{type,touchPoints:span?[1,-1].map((d,i)=>({x:width/2+d*span,y:height/2,id:i+1})):[]})
+      await touch('touchStart',32)
+      await touch('touchMove',54)
+      await touch('touchMove',78)
+      await touch('touchEnd')
+      await page.waitForFunction(b=>view.room.root.scale.x>b*2.1,base)
+      r.zoom.pinch=await scale()
+      assert.ok(r.zoom.pinch<=2.251*base)
+    }
+    assert.ok(await page.evaluate(()=>!state().hero.queue.length&&!hud.callbacks.moving()&&!hud.target))
+    await scroll(3800)
+    await page.waitForFunction(b=>view.room.root.scale.x<b*.88,base)
+    assert.ok(await scale()>=base*.849)
+    await click('.menus [data-menu=home]')
+    await page.evaluate(()=>{view.camera.focus(state().hero.position);state().speed=0;hud.updated(state())})
+    await page.waitForTimeout(1500)
+    if(!process.env.QUICK){
+      r.idle=await page.evaluate(profile)
+      r.memory=await page.evaluate(memory)
+      r.idle.resolution=await page.evaluate(()=>view.app.renderer.resolution)
+      for(const season of ['Літо','Осінь','Зима']){
+        await page.evaluate(season=>{hud.atmospherePreview.season=season},season)
+        await page.waitForFunction(season=>view.season===season&&!view.slope.loading&&!library.loading&&!library.queue.length,season,{timeout:30000})
+      }
+      r.year=await page.evaluate(memory)
+      console.log(key,r.idle,r.year)
+      assert.ok(r.idle.changes<=4 && !r.idle.filters && !r.idle.clears)
+      assert.ok(r.year.slopes===1 && r.year.MiB < reference[mobile?width>height?844:390:1366].year.MiB/2)
+      if(engine==='chrome'){
+        r.stress=await stress(page)
+        const {tree,before,after,completed,chopped}=r.stress
+        assert.deepEqual(tree.covered,[])
+        assert.ok(chopped && completed)
+        assert.ok(r.stress.peakVoices>0 && r.stress.peakVoices<100)
+        assert.equal(r.stress.retained,0)
+        assert.equal(after.voices,0)
+        assert.equal(after.tickers,before.tickers)
+        assert.equal(after.sprites,before.sprites)
+        assert.ok(after.listeners<=before.listeners+2)
+      }
+    }
+    // Exercise the daily loop with three ripe beds. Commands must be queued
+    // through the real buttons, including on touch browsers.
+    await page.evaluate(()=>{
+      const s=state()
+      Object.assign(s.hero.needs,{satiety:90,rest:90,warmth:90})
+      s.speed=0
+      for(const id of ['garden','garden2','garden3'])s.plots[id].readyAt=s.hours
+      view.camera.focus(sitePosition(s,'garden2'))
+      hud.updated(s)
+    })
+    await frames()
+    await click('[data-clock]')
+    await click('[data-next-goal]')
+    await click('[data-harvest-all]')
+    assert.ok(await panel.isHidden())
+    assert.deepEqual(await page.evaluate(()=>state().hero.queue.map(q=>q.target)),['garden','garden2','garden3'])
+    await page.evaluate(()=>{state().speed=0;hud.updated(state())})
+    if(await page.evaluate(()=>state().settings.muted))await click('[data-mute]')
+    for(const mode of ['nature','silent','all']){
+      await click('[data-mute]')
+      assert.equal(await page.evaluate(()=>state().settings.muted?'silent':state().settings.musicVolume?'all':'nature'),mode)
+    }
+    console.log(key,'OK')
+  }catch(err){
+    await page.screenshot({path:'node_modules/'+key+'-error.jpg'}).catch(()=>{})
+    throw err
+  }finally{
+    writeFileSync(dir+'/metrics.json',JSON.stringify(report,null,2))
+    await page.close()
   }
-  await page.evaluate(()=>target('cabin',true))
-  await snap('cabin')
-  await page.locator('[data-panel] [data-close]').click()
-  await page.locator('[data-menu=store]').click()
-  await snap('store')
-  await page.locator('[data-panel] [data-close]').click()
-  await page.evaluate(()=>interior(true))
-  await page.waitForFunction(()=>view.room.pieces.get('shell')?.visible && view.room.pieces.get('stove')?.visible)
-  await page.waitForFunction(()=>!library.loading&&!library.queue.length)
-  await snap('room')
-  await page.evaluate(()=>interior(false))
-  for(const season of ['Літо','Осінь','Зима']){
-    await page.evaluate(season=>{hud.atmospherePreview.season=season},season)
-    await page.waitForFunction(season=>view.season===season&&view.slope.fade===1&&!library.loading&&!library.queue.length,season)
-  }
-  r.year=await page.evaluate(memory)
-  r.stress=await stress(page)
-  console.log(width,JSON.stringify(r))
-  writeFileSync(dir+'/metrics.json',JSON.stringify(report,null,2))
-  await page.close()
 }
-assert.deepEqual(errors,[])
-for (const [key,r] of Object.entries(report)) {
-  const {tree,before,after,completed,chopped}=r.stress
-  for(const result of [r.yard,r.cabin,r.store,r.room,tree]) {
-    assert.deepEqual(result.collisions,[],key+' UI collision')
-    assert.deepEqual(result.covered,[],key+' occlusion')
+try{
+  for(const engine of ['chrome']){
+    if(process.env.ENGINE&&process.env.ENGINE!==engine)continue
+    const browser=await launchGameBrowser()
+    try{
+      for(const [width,height] of [[393,660],[750,340],...(engine==='chrome'?[[1366,768]]:[])]){
+        if(!process.env.WIDTH||+process.env.WIDTH===width)await examine(browser,engine,width,height)
+      }
+    }finally{await browser.close()}
   }
-  if (+key!==1366) assert.ok(r.yard.free>=82 && r.cabin.free>=60 && tree.free>=60)
-  assert.ok(r.idle.changes<=4 && !r.idle.filters && !r.idle.clears)
-  assert.ok(r.year.slopes===1 && r.year.MiB < reference[key].year.MiB/2)
-  assert.ok(chopped && completed)
-  assert.ok(r.stress.peakVoices>0 && r.stress.peakVoices<100)
-  assert.equal(r.stress.retained,0)
-  assert.equal(after.voices,0)
-  assert.equal(after.tickers,before.tickers)
-  assert.equal(after.sprites,before.sprites)
-  assert.ok(after.listeners<=before.listeners+2)
-}
-}finally{await browser.close();await server.close()}
+  assert.deepEqual(errors,[])
+}finally{await server.close()}

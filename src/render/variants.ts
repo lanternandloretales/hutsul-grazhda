@@ -3,13 +3,21 @@ import type { GameState } from '../core/state'
 import { construction } from '../systems/construction'
 import { stoveUpgrades } from '../systems/interior'
 import { groveIndices } from '../world/map'
-import type { SpriteKey } from './assetPaths'
+import { spritePaths, type SpriteKey } from './assetPaths'
+
+export function visitorAsset(role: 'merchant' | 'petro_boichuk' | 'worker', mode: 'idle' | 'work' | 'portrait') {
+  const keys = Object.keys(spritePaths).filter(key => key.startsWith(role + '_'))
+  const portrait = mode === 'portrait'
+  return (keys.find(key => key === role + '_' + mode) ??
+    keys.find(key => key.includes('portrait') === portrait && key.includes(mode)) ??
+    keys.find(key => key.includes('portrait') === portrait)) as SpriteKey | undefined
+}
 
 type View = 'full' | 'portrait'
 export const heiress = (state: GameState) =>
   state.dynasty.currentHeir !== undefined && state.family.children[state.dynasty.currentHeir]?.kind === 'daughter'
 const heavyWork = new Set<string>([
-  'chop', 'chopGrove', 'gatherStone', 'uproot', 'clear', 'split', 'till', 'sow', 'harvest', 'gatherHay', 'plantApple',
+  'chop', 'chopGrove', 'gatherStone', 'uproot', 'clear', 'till', 'sow', 'harvest', 'gatherHay', 'plantApple',
   'sawBoards', 'repairSite', 'honeAxe', 'makeTools', 'forgeAxe', ...stoveUpgrades,
 ])
 

@@ -19,6 +19,7 @@ const rolls = [78, 54, 103, 65, 47]
 // already scheduled voices if the player steps through the door during a delay.
 export function queueThunder(s: Synth, storm: Storm, indoors: boolean) {
   const delay = indoors ? random(1, 3) : storm.close ? random(.6, 1.5) : random(2.2, 4.2)
+  storm.thunderDelay = delay
   const pan = storm.origin * 2 - 1
   if (storm.close && !indoors) {
     s.burst(s.outside, 1260, .19, .96, { attack: .002, delay, pan })

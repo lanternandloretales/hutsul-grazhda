@@ -1,5 +1,7 @@
 import { weatherAt } from '../core/weather'
 import { seasonAt } from '../core/calendar'
+import { writeChronicle } from '../core/chronicle'
+import { normalizeName, nameLimit } from '../entities/person'
 import type { GameState } from '../core/state'
 import type { SpriteKey } from '../render/assetPaths'
 import { buildingSites, home, type BuildingId, type Point } from '../world/map'
@@ -87,13 +89,14 @@ const domesticFlocks = livestockActions.filter(action => action !== 'adoptCat').
 })
 
 const catViews = {
-  cat_walk: { sprite: 'cat_walk', center: { x: home.x + 1.2, y: home.y + .9 }, size: 19, roam: { x: 1.1, y: .65 } },
+  cat_walk: { sprite: 'cat_walk', center: { x: buildingSites.komora.x + 1.5, y: buildingSites.komora.y + 1.3 }, size: 19, roam: { x: 1.1, y: .65 } },
   cat_hunt: { sprite: 'cat_hunt', center: { x: buildingSites.komora.x + .7, y: buildingSites.komora.y + .85 }, size: 18, roam: { x: .6, y: .4 } },
   cat_ward: { sprite: 'cat_ward', center: { x: home.x + 2.3, y: home.y + 1.2 }, size: 21, roam: { x: .1, y: .1 } },
 } satisfies Record<string, Animal>
 
 export function catActivity(state: GameState, hour = state.hours % 24, winter = seasonAt(state.hours) === 'Зима', storm = weatherAt(state.hours) === 'storm') {
   if (state.livestock.adoptCat === undefined) return undefined
+  if (catAlarm(state)) return 'cat_ward'
   if (isNight(hour) || winter || storm) {
     return ['roof','fortress'].includes(state.plots.cabin.stage) ? 'cat_sleep' : 'cat_ward'
   }
@@ -120,5 +123,31 @@ export function visibleAnimals(state: GameState, hour = state.hours % 24, winter
   }
   const cat = catActivity(state, hour, winter, storm)
   if (cat && cat !== 'cat_sleep') visible.push(catViews[cat])
+  else if (!cat && state.buildings.komora && !sheltered && !storm) visible.push(catViews.cat_walk)
   return visible
+}
+
+export function nameCat(state: GameState, input: string) {
+  const name = normalizeName(input)
+  if (state.livestock.adoptCat === undefined || state.cat.name || !name || name.length > nameLimit || /[\u0000-\u001f\u007f]/.test(name)) return false
+  state.cat.name = name
+  writeChronicle(state, 'Тепер у коморі є вусатий сторож. Його звати ' + name + '.')
+  return true
+}
+
+export function catAlarm(state: GameState) {
+  const since = state.livestock.adoptCat
+  return since !== undefined && !!state.cat.name && !state.cat.choice && state.hours >= Math.floor(since / 24) * 24 + 3 * 24 + 23
+}
+
+export function answerCat(state: GameState, choice: 'guard' | 'follow') {
+  if (!catAlarm(state)) return
+  state.cat.choice = choice
+  if (choice === 'guard') state.honor += 3
+  else state.stock.corn += 6
+  const line = state.cat.name + (choice === 'guard'
+    ? ' прогнав мишей з комори. Зранку й сусіди позатуляли шпарини у своїх засіках. Честь +3.'
+    : ' привів мене до сухої ніші під каменем. Там у глечику вціліло зерно. Кукурудза +6.')
+  writeChronicle(state, line)
+  return line
 }

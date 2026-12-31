@@ -1,3 +1,4 @@
+import { reconcileMeals } from './hearth'
 import { calendarYear, dateHours, seasonAt, settlementYear } from '../core/calendar'
 import type { GameState } from '../core/state'
 import { writeChronicle } from '../core/chronicle'
@@ -21,27 +22,27 @@ const decision = (id: string, label: string, honor: number, mood: number, cost?:
   ({ id, label, honor, mood, cost, reward })
 
 const cards = {
-  christmas: (): Card => ({ title: 'Святвечір, Різдво й Коляда', text: 'Біля брами чути колядників. До вечері можна запросити сусідів і поділитися тим, що зберегла комора.', choices: [
+  christmas: (): Card => ({ title: 'Святвечір, Різдво й Коляда', text: '«Чи дозволите заколядувати?» — озвалося над потічком. Поки гурт підіймається стежкою, ще можна приготувати гостину.', choices: [
     decision('table', 'Накрити стіл і прийняти коляду', 3, 8, { flour: 2, honey: 1, potato: 4 }, { salt: 1 }),
-    decision('sing', 'Заспівати коляду біля порога', 1, 3),
+    decision('sing', 'Піти назустріч із колядою', 1, 3),
   ] }),
-  easter: (): Card => ({ title: 'Великдень', text: 'На світанку несуть кошики до церкви. Сусідська вдова просить покласти їй яйце до порожнього кошика.', choices: [
+  easter: (): Card => ({ title: 'Великдень', text: 'На світанку несуть кошики до церкви. На стежці зупинилася сусідка. «Сам рушник несу», — зізналася вона, відгорнувши порожній кошик.', choices: [
     decision('basket', 'Поділитися великоднім кошиком', 3, 6, { eggs: 2, flour: 1 }, { cheese: 1 }),
     decision('greet', 'Піти на ранкову службу', 1, 3),
   ] }),
-  polonyna: (): Card => ({ title: 'Полонинський хід', text: 'Ватаг збирає людей перед виходом отари. Треба донести провізію й розпалити спільну ватру.', choices: [
-    decision('hike', 'Піти з вівчарями й поділитися дровами', 3, 5, { wood: 2 }, { cheese: 2, wool: 1 }),
+  polonyna: (): Card => ({ title: 'Полонинський хід', text: 'Ватаг збирає людей перед виходом отари. «Хто підсобить із ватрою? До вечора мусимо вийти на хребет».', choices: [
+    decision('hike', 'Донести дерево до ватри', 3, 5, { wood: 2 }, { cheese: 2, wool: 1 }),
     decision('farewell', 'Провести отару до узлісся', 1, 2),
   ] }),
-  kupala: (): Card => ({ title: 'Івана Купала', text: 'Біля потічка плетуть вінки. Увечері зійдуться біля ватри, а старші розкажуть, які трави збирають удосвіта.', choices: [
-    decision('bonfire', 'Принести дрова і трави на свято', 2, 7, { wood: 2, herbs: 1 }, { honey: 1 }),
+  kupala: (): Card => ({ title: 'Івана Купала', text: '«Не пусти за водою свого вінка!» Біля потічка сміються дівчата. Увечері зійдуться біля ватри, а старші розкажуть, які трави збирають удосвіта.', choices: [
+    decision('bonfire', 'Принести зілля й дерево для ватри', 2, 7, { wood: 2, herbs: 1 }, { honey: 1 }),
     decision('wreath', 'Приєднатися до плетіння вінків', 0, 4),
   ] }),
-  harvestFeast: (): Card => ({ title: 'Обжинки й осінній ярмарок', text: 'Останній сніп внесли до села. Сусіди збирають частування для тих, хто прийде на осінній торг.', choices: [
+  harvestFeast: (): Card => ({ title: 'Обжинки й осінній ярмарок', text: '«Оце й діждалися!» Останній сніп внесли до села. Сусіди збирають частування для тих, хто прийде на осінній торг.', choices: [
     decision('share', 'Дати бульбу й борошно до спільного столу', 4, 7, { potato: 3, flour: 1 }, { nails: 2, seed: 2 }),
     decision('sheaf', 'Піднести обжинковий вінок', 1, 3),
   ] }),
-  wedding: (): Card => ({ title: 'Весілля', text: 'Гості чекають молодих біля воріт. Родина вирішує, яким буде перше застілля в новій хаті.', choices: [
+  wedding: (): Card => ({ title: 'Весілля', text: 'На подвір’ї вже грають музики. Кого запросимо до весільного столу?', choices: [
     decision('feast', 'Накрити стіл на все село', 4, 10, { flour: 3, honey: 2, cheese: 2, eggs: 4 }, { lizhnyk: 1 }),
     decision('home', 'Зібратися з найближчими', 1, 5),
   ] }),
@@ -51,75 +52,75 @@ const cards = {
   ] }),
   memorial: (): Card => ({ title: 'Поминки Діда', text: 'Біля столу лишили дідове місце. Він заповів стару бартку й просив згадати його за спільною трапезою.', choices: [
     decision('meal', 'Запросити сусідів на поминальну трапезу', 5, 7, { flour: 2, cheese: 1, honey: 1 }),
-    decision('candle', 'Зібратися з родиною й запалити свічку', 2, 3),
+    decision('candle', 'Запалити свічку', 2, 3),
   ] }),
-  boundary1: (): Card => ({ title: 'Межа й Толока · Межовий камінь', text: 'Сусіди сперечаються, де давня межа. Один кличе відновити межовий камінь спільною роботою.', choices: [
+  boundary1: (): Card => ({ title: 'Межа й толока. Межовий камінь', text: '«Ось тут ішла межа, присягаюся!» Зі схилу зсунулася земля. Межовий камінь лежить у потоці, а двоє сусідів ніяк не пригадають, де він стояв.', choices: [
     decision('agree', 'Скликати толоку й поставити камінь разом', 4, 4, { stone: 2, flour: 1 }),
     decision('insist', 'Лишити межу як є', -2, -2),
   ] }),
   boundary2: (state: GameState): Card => {
     const helped = picked(state, 'boundary1', 'agree')
-    return { title: 'Межа й Толока · Міст після повені', text: helped
-      ? 'Ті самі ґазди вже чекають із колодами. Після вашої толоки вони обіцяли допомогти першими.'
-      : 'Повінь забрала місток. Після суперечки за межу ґазди погодяться допомогти, якщо ви принесете більше колод.', choices: [
-      decision('rebuild', 'Полагодити місток разом', 5, 5, { logs: helped ? 1 : 4 }, { nails: 3 }),
+    return { title: 'Межа й толока. Міст після повені', text: helped
+      ? 'Повінь знесла сільський місток нижче за течією. Першими прийшли ті двоє, з ким ви ставили межовий камінь. Дерево вже привезли, бракує тільки однієї балки.'
+      : 'Повінь забрала сільський місток нижче за течією. Після суперечки за межу ґазди погодяться допомогти, якщо ви заготуєте дерево.', choices: [
+      decision('rebuild', 'Полагодити місток разом', 5, 5, { wood: helped ? 1 : 4 }, { nails: 3 }),
       decision('pass', 'Дати ґаздам упоратися самим', -2, -2),
     ] }
   },
   boundary3: (state: GameState): Card => {
     const rebuilt = picked(state, 'boundary2', 'rebuild')
-    return { title: 'Межа й Толока · Рука громади', text: rebuilt
-      ? 'За відновлений міст громада принесла дари до вашої брами.'
+    return { title: 'Межа й толока. Рука громади', text: rebuilt
+      ? 'На відбудованому мосту знову гуркочуть вози. Ґазди завернули до вас із гостинцем.'
       : 'Ґазди пригадують повінь і просять допомогти їм на новій толоці.', choices: [
-      rebuilt ? decision('gift', 'Прийняти дари від ґаздів', 4, 7, undefined, { logs: 5, nails: 4 })
+      rebuilt ? decision('gift', 'Прийняти дари від ґаздів', 4, 7, undefined, { wood: 5, nails: 4 })
         : decision('reconcile', 'Принести інструменти й залагодити суперечку', 4, 5, { tools: 1 }, { seed: 3 }),
       decision('leave', 'Залишити межу старим ґаздам', 0, 1),
     ] }
   },
-  forest1: (): Card => ({ title: 'Тіні в Чорногорі · Сліди на стежці', text: 'На узліссі ви зустріли голодного чоловіка з опришків. Він просить їжі й обіцяє не вести інших до вашого двору.', choices: [
+  forest1: (): Card => ({ title: 'Тіні в Чорногорі. Сліди на стежці', text: '«Тихше. Дайте жменю борошна, поки вони не близько». Молодий опришок стискає порожню торбу. З лісу долинає свист. Ще один, уже над самою стежкою.', choices: [
     decision('feed', 'Поділитися їжею', 2, 3, { flour: 2 }),
     decision('warn', 'Попередити сусідів про незнайомця', 1, -2),
   ] }),
   forest2: (state: GameState): Card => {
     const fed = picked(state, 'forest1', 'feed')
-    return { title: 'Тіні в Чорногорі · Згублена отара', text: fed
-      ? 'Той чоловік передав звістку, де зупинилася загублена отара. Вівчар просить допомогти повернути її.'
+    return { title: 'Тіні в Чорногорі. Згублена отара', text: fed
+      ? '«До ночі їх не знайдемо — вовки знайдуть». Опришок передав звістку, де зупинилася загублена отара. Вівчар просить допомогти повернути її.'
       : 'Вівчар загубив отару в тумані. Сусіди пам’ятають вашу пересторогу й кличуть пошукати разом.', choices: [
       decision('guide', 'Провести вівчарів по горах', 4, 4, fed ? undefined : { rope: 1 }, { wool: 2, cheese: 2 }),
-      decision('wait', 'Лишитися вдома з родиною', 0, 2),
+      decision('wait', 'Дочекатися звістки вдома', 0, 2),
     ] }
   },
   forest3: (state: GameState): Card => {
     const guided = picked(state, 'forest2', 'guide')
-    return { title: 'Тіні в Чорногорі · Повернення з полонини', text: guided
-      ? 'Вівчар приніс обіцяну частку вовни. На стежці, яку ви разом проклали, тепер ходять і діти.'
-      : 'Знову туман на полонині. Сусіди просять спорядити дороговкази, поки ще видно стежку.', choices: [
-      guided ? decision('thanks', 'Прийняти дар і провести дітей стежкою', 3, 7, undefined, { lizhnyk: 1, wool: 3 })
-        : decision('markers', 'Поставити дороговкази на узліссі', 3, 4, { logs: 2 }, { mushrooms: 2 }),
-      decision('leave', 'Пригостити вівчаря розмовою біля вогню', 1, 2),
+    return { title: 'Тіні в Чорногорі. Повернення з полонини', text: guided
+      ? 'Вівчар приніс вовну й теплий ліжник. Просить показати новим пастухам стежку, якою ви вивели отару з туману.'
+      : 'Знову туман на полонині. Сусіди просять поставити дороговкази, поки ще видно стежку.', choices: [
+      guided ? decision('thanks', 'Прийняти дар і провести пастухів стежкою', 3, 7, undefined, { lizhnyk: 1, wool: 3 })
+        : decision('markers', 'Поставити дороговкази на узліссі', 3, 4, { wood: 2 }, { mushrooms: 2 }),
+      decision('leave', 'Послухати вівчаря', 1, 2),
     ] }
   },
-  whisper1: (): Card => ({ title: 'Шепіт гір · Трави й молитва', text: 'Знахарка принесла трави для недужих, а священник кличе вшанувати давню обітницю біля джерела.', choices: [
+  whisper1: (): Card => ({ title: 'Шепіт гір. Трави й молитва', text: 'Знахарка кладе на долоню три стеблини. «Не кажи, звідки зілля. Вода пам’ятає». За потоком священник кличе до джерела згадати давню обітницю.', choices: [
     decision('healer', 'Допомогти знахарці розібрати трави', 2, 5, { herbs: 1 }, { honey: 1 }),
     decision('priest', 'Піти зі священником до джерела', 3, 3, undefined, { water: 1 }),
   ] }),
   whisper2: (state: GameState): Card => {
     const healer = picked(state, 'whisper1', 'healer')
-    return { title: 'Шепіт гір · Стежка до джерела', text: healer
-      ? 'Знахарка показала дітям трави на стежці, але весняна вода розмила підступ до джерела.'
+    return { title: 'Шепіт гір. Стежка до джерела', text: healer
+      ? '«Тут вода пішла під землю». Знахарка зупинилася над промоїною. До джерела тепер хіба з мотузкою спустишся.'
       : 'Священник зібрав сусідів відновити підступ до джерела, де ви колись дали обітницю.', choices: [
       decision('both', 'Зібрати всіх і відновити стежку', 4, 6, healer ? { rope: 1 } : { stone: 2 }, { herbs: 2, water: 2 }),
-      decision('listen', 'Послухати обох і переказати історію родині', 1, 3),
+      decision('listen', 'Послухати обох і запам’ятати обидві оповіді', 1, 3),
     ] }
   },
   whisper3: (state: GameState): Card => {
     const united = picked(state, 'whisper2', 'both')
-    return { title: 'Шепіт гір · Пам’ять джерела', text: united
-      ? 'До відновленого джерела прийшли і священник, і знахарка. Діти готують розповідь для громади.'
-      : 'Сусіди знову сперечаються про те, чию історію слід зберегти. Діти пропонують записати їх обидві.', choices: [
-      decision('teach', 'Передати дітям обидві традиції', united ? 5 : 3, united ? 10 : 6,
+    return { title: 'Шепіт гір. Пам’ять джерела', text: united
+      ? 'До відновленого джерела прийшли і священник, і знахарка. Обидвоє принесли по кухлику, і тепер кожен дає іншому напитися першим.'
+      : 'Знахарка пам’ятає, як тут лікували недужих, а священник — давню обітницю. Котру з оповідей залишити громаді?', choices: [
+      decision('teach', 'Зберегти для села обидві оповіді', united ? 5 : 3, united ? 10 : 6,
         united ? undefined : { linen: 1 }, united ? { honey: 2, herbs: 3 } : undefined),
-      decision('listen', 'Розповісти історію біля печі', 1, 4),
+      decision('listen', 'Переповісти почуте сусідам', 1, 4),
     ] }
   },
 } satisfies Record<string, (state: GameState) => Card>
@@ -130,6 +131,7 @@ export const seasonalFeasts = ['christmas', 'easter', 'polonyna', 'kupala', 'har
 export type SeasonalFeast = typeof seasonalFeasts[number]
 export interface EventEntry { id: CommunityEvent; key: string; expiresAt?: number }
 export interface CommunityState {
+  tolokaSeason?: number
   mood: number
   pending: EventEntry[]
   decisions: Partial<Record<CommunityEvent, { key: string; choice: string; at: number }>>
@@ -143,7 +145,7 @@ export const startingCommunity = (): CommunityState => ({ mood: 50, pending: [],
 export function eventCard(state: GameState, id: CommunityEvent, key?: string) {
   const card = cards[id](state)
   if (id === 'memorial' && key?.startsWith('generation-')) {
-    return { ...card, title: 'Поминки в родині', text: 'Родина збирається за столом, щоб згадати того, хто тримав господарство.' }
+    return { ...card, title: 'Поминки в родині', text: 'Сьогодні згадуємо, у чиїх руках було господарство до нас.' }
   }
   return card
 }
@@ -164,11 +166,11 @@ export function announceNext(state: GameState, notify: (text: string) => void) {
   const c = state.community
   if (!storyDue(state) || state.wildlifeEncounter || state.elder.visit === 'intro') return
   const invitations: [string,string][] = []
-  if (state.elder.visit) invitations.push(['elder-' + state.elder.visit + '-' + state.elder.decisionYear, 'Старий чекає на розмову біля вогнища.'])
+  if (state.elder.visit) invitations.push(['elder-' + state.elder.visit + '-' + state.elder.decisionYear, 'Старий хоче з вами поговорити.'])
   if (state.market.merchantUntil > state.hours) invitations.push(['merchant-' + state.market.merchantSeason, 'Мандрівний купець на подвір’ї.'])
   for (const e of c.pending) {
     if (e.key.startsWith('preview-') || (e.expiresAt ?? Infinity) <= state.hours) continue
-    invitations.push([e.id + '-' + e.key, 'Календар · ' + eventTitle(state, e.id, e.key)])
+    invitations.push([e.id + '-' + e.key, 'Календар — ' + eventTitle(state, e.id, e.key)])
   }
   const invitation = invitations.find(([id]) => !c.announced?.includes(id))
   if (!invitation) return
@@ -193,7 +195,7 @@ export function eventEffects(option: Choice) {
   const supplies = (amount: Supplies = {}, sign: string) => Object.entries(amount).map(([key, value]) => `${sign}${value} ${goods[key as Good]}`)
   const delta = (value: number, label: string) => value ? [`${value > 0 ? '+' : '−'}${Math.abs(value)} ${label}`] : []
   return [...supplies(option.cost, '−'), ...supplies(option.reward, '+'), ...delta(option.honor, 'Честь'),
-    ...delta(option.mood, 'настрій')].join(' · ')
+    ...delta(option.mood, 'настрій')].join(', ')
 }
 
 export function answerEvent(state: GameState, id: CommunityEvent, key: string, answer: string) {
@@ -206,12 +208,14 @@ export function answerEvent(state: GameState, id: CommunityEvent, key: string, a
     return true
   }
   transfer(state.stock, option.cost ?? {}, -1)
+  reconcileMeals(state)
   transfer(state.stock, option.reward ?? {})
   state.honor = Math.max(-100, state.honor + option.honor)
   changeMood(state, option.mood)
   decisions[id] = { key, choice: answer, at: state.hours }
   state.community.lastStoryAt = state.hours
-  writeChronicle(state, key === 'saga' ? sagaMemory(state, id, answer) : eventTitle(state, id, key) + ' · ' + option.label + '.')
+  writeChronicle(state, key === 'saga' ? sagaMemory(state, id, answer)
+    : eventTitle(state,id,key) + '. ' + (memories[id]?.[answer] ?? option.label + '.'))
   pending.splice(index, 1)
   if (seasonalFeasts.some(feast => feast === id) || id === 'wedding' || id === 'christening') {
     state.family.celebrationUntil = Math.max(state.family.celebrationUntil, state.hours + 24)
@@ -223,20 +227,31 @@ export function answerEvent(state: GameState, id: CommunityEvent, key: string, a
   return true
 }
 
+const memories: Partial<Record<CommunityEvent, Record<string,string>>> = {
+  christmas: { table:'Коляда зайшла до нас у двір. Ми поділилися медом, а гості лишили сіль.', sing:'Назустріч колядникам ми вийшли з піснею.' },
+  easter: { basket:'Під сусідчин рушник ми поклали яйця й борошно. Назад вона вже йшла усміхнена.', greet:'На службу ми йшли ще вдосвіта.' },
+  kupala: { bonfire:'Наша в’язка зілля пахла над спільною ватрою.', wreath:'До сутінків плели вінки коло води.' },
+  polonyna: { hike:'Разом з ватагою ми несли дерево на полонину.', farewell:'Ще довго чули ми дзвіночки, хоч отара вже сховалася за лісом.' },
+  harvestFeast: { share:'До спільної гостини ми принесли бульбу й борошно.', sheaf:'Обжинковий вінок несли понад головами.' },
+  wedding: { feast:'На весіллі гуляло все село.', home:'За весільним столом зібралися тільки найближчі.' },
+  christening: { guests:'Хресних частували баношем і медом.', home:'Хрестини справили тихо, родинним колом.' },
+  memorial: { meal:'Зійшлися сусіди. За столом кожен пригадав щось своє.', candle:'Свічка на покуті горіла до ночі.' },
+}
+
 function sagaMemory(state: GameState, id: CommunityEvent, answer: string) {
   const memory: Record<string, string> = {
     boundary1: answer === 'agree' ? 'На толоці ми разом поставили межовий камінь. Відтоді й земля між нами перестала бути чужою.' : 'Межу лишили, як була. Сусіди розійшлися мовчки.',
     boundary2: answer === 'pass' ? 'Вода забрала кладку. Цього разу ґазди дали собі раду без нас.'
-      : picked(state,'boundary1','agree') ? 'За давню толоку ґазди віддячили колодами. До вечора ми звели місток.' : 'Довелося звезти чотири колоди, та над потоком знову є дорога.',
-    boundary3: answer === 'gift' ? 'Ті, з ким ми клали міст, привезли до брами колоди й цвяхи.' : answer === 'reconcile' ? 'На толоку ми принесли знаряддя, а додому вернулися з насінням і миром.' : 'Віднині межу доглядатимуть старі ґазди.',
+      : picked(state,'boundary1','agree') ? 'За давню толоку ґазди привезли дерево. До вечора ми звели місток.' : 'Довелося звезти чотири балки, та над потоком знову є дорога.',
+    boundary3: answer === 'gift' ? 'Ті, з ким ми клали міст, привезли на подвір’я дерево й цвяхи.' : answer === 'reconcile' ? 'На толоку ми принесли знаряддя, а додому вернулися з насінням і миром.' : 'Віднині межу доглядатимуть старі ґазди.',
     forest1: answer === 'feed' ? 'На узліссі ми поділилися борошном з голодним опришком. На прощання він уклонився.' : 'Ми застерегли сусідів, що на стежці бачили незнайомця.',
     forest2: answer === 'wait' ? 'Туман ліг на полонину. Ми лишилися вдома й до ночі слухали, чи не озветься дзвінок отари.'
       : picked(state,'forest1','feed') ? 'Опришок пам’ятав наш хліб. За його звісткою ми вивели отару з туману.' : 'З мотузкою в руках ми провели вівчарів крізь туман до отари.',
-    forest3: answer === 'thanks' ? 'Вівчар приніс вовну й ліжник, а ми повели дітей знайомою стежкою.' : answer === 'markers' ? 'На узліссі поставили дороговкази, щоб ніхто не заблукав у млі.' : 'При ватрі до ночі слухали вівчаря.',
-    whisper1: answer === 'healer' ? 'Ми перебирали зілля зі знахаркою. Ще довго в хаті пахло полониною.' : 'Біля джерела ми разом зі священником згадали давню обітницю.',
+    forest3: answer === 'thanks' ? 'Вівчар приніс вовну й ліжник, а ми повели пастухів знайомою стежкою.' : answer === 'markers' ? 'На узліссі поставили дороговкази, щоб ніхто не заблукав у млі.' : 'При ватрі до ночі слухали вівчаря.',
+    whisper1: answer === 'healer' ? 'Ми перебирали зілля зі знахаркою. Ще довго долоні пахли чебрецем.' : 'Біля джерела ми разом зі священником згадали давню обітницю.',
     whisper2: answer === 'listen' ? 'Обидві оповіді про джерело ми принесли додому.'
       : picked(state,'whisper1','healer') ? 'Знахарка впізнала нас. Разом ми протягли мотузку над розмитою стежкою.' : 'Ми додержали обітниці й вимостили каменем дорогу до води.',
-    whisper3: answer === 'listen' ? 'Біля печі ми переповіли дітям обидві історії.' : picked(state,'whisper2','both') ? 'Відновленою стежкою діти привели до джерела й знахарку, і священника. Тепер обидві оповіді житимуть разом.' : 'На полотні ми зберегли для дітей обидві оповіді про джерело.',
+    whisper3: answer === 'listen' ? 'Ми переказали сусідам обидві історії.' : picked(state,'whisper2','both') ? 'Відновленою стежкою до джерела прийшли знахарка й священник. Тепер обидві оповіді житимуть разом.' : 'На полотні ми зберегли для села обидві оповіді про джерело.',
   }
   return memory[id] ?? eventTitle(state,id)
 }

@@ -16,14 +16,14 @@ export type VisitPhase = 'pending' | 'arriving' | 'waiting' | 'leaving' | 'done'
 export const speeds: Speed[] = [0, 1, 2, 4]
 
 export interface GameState {
-  version: 7
+  version: 9
   camp: 'tent' | 'kurenFrame' | 'kuren' | 'packed'
   pausedWork: Pick<Order, 'target' | 'action' | 'progress'>[]
   room: { position: Point; facing: number }
   lastSpeed: Exclude<Speed, 0>
   fireRemoved: boolean
   settings: {
-    freeTime: boolean; muted: boolean; musicVolume: number; ambienceVolume: number; sfxVolume: number
+    vibration: boolean; freeTime: boolean; muted: boolean; musicVolume: number; ambienceVolume: number; sfxVolume: number
     contrast: number; sharpness: number; goalCollapsed: boolean
   }
   dynasty: Dynasty
@@ -50,7 +50,7 @@ export interface GameState {
   community: CommunityState
   elder: ElderState
   market: MarketState
-  plots: Record<string, { stage: PlotStage; readyAt: number }>
+  plots: Record<string, { stage: PlotStage; readyAt: number; watered?: boolean; crop?: 'potato' | 'vegetables' | 'corn' }>
   trees: ('tree' | 'stump' | 'cleared')[]
   bushes: number[]
   boulders: boolean[]
@@ -62,7 +62,9 @@ export interface GameState {
   livestock: Partial<Record<LivestockAction, number>>
   wildlifeEncounter?: WildlifeEncounter
   barrelWater: number
-  gardenWatered: boolean
+  cat: { name?: string; choice?: 'guard' | 'follow' }
+  oven: Partial<Record<'kulesha' | 'banosh' | 'bread', number>>
+  damp: boolean
   fireHours: number
   stoveLevel: 1 | 2 | 3 | 4
   stoveHours: number
@@ -76,14 +78,14 @@ export interface GameState {
 export function newGame(name?: string, preferred: FamilyNames = { spouse: '', daughter: [], son: [] }): GameState {
   const hero = startingPerson(name)
   return {
-    version: 7,
+    version: 9,
     camp: 'tent',
     pausedWork: [],
     room: { position: { x: 538, y: 252 }, facing: -1 },
     lastSpeed: 1,
     fireRemoved: false,
     settings: {
-      freeTime: false, muted: false, musicVolume: .38, ambienceVolume: .45, sfxVolume: .8,
+      vibration: true, freeTime: false, muted: false, musicVolume: .38, ambienceVolume: .45, sfxVolume: .8,
       contrast: .18, sharpness: .65, goalCollapsed: false,
     },
     dynasty: newDynasty(),
@@ -99,7 +101,7 @@ export function newGame(name?: string, preferred: FamilyNames = { spouse: '', da
     community: startingCommunity(),
     elder: startingElder(),
     market: startingMarket(),
-    plots: Object.fromEntries(plots.map(plot => [plot.id, { stage: plot.use === 'garden' ? 'rocks' : 'empty', readyAt: 0 }])),
+    plots: Object.fromEntries(plots.map(plot => [plot.id, { stage: plot.id === 'garden' ? 'rocks' : 'empty', readyAt: 0 }])),
     trees: trees.map((_, index) => index < initialTreeCount ? 'tree' : 'cleared'),
     bushes: bushes.map(() => 0),
     boulders: boulders.map((_, index) => index === 1), // The garden plot supplies the other starting boulder.
@@ -110,7 +112,7 @@ export function newGame(name?: string, preferred: FamilyNames = { spouse: '', da
     gateOverride: null,
     livestock: {},
     barrelWater: 0,
-    gardenWatered: false,
+    cat: {}, oven: {}, damp: false,
     fireHours: 8,
     stoveLevel: 1,
     stoveHours: 0,

@@ -5,9 +5,9 @@ export type ChildKind = typeof childKinds[number]
 export type FamilyEvent = 'spouse' | ChildKind
 export type FamilyNames = { spouse: string; daughter: string[]; son: string[] }
 export const brides = {
-  polissia: { name: 'Поліська', bonus: 'На одну порцію більше афин, трав і білих грибів за збір.' },
-  steppe: { name: 'Степова', bonus: 'На крейцар більше за продаж і на порцію більше сіна та молока.' },
-  carpathian: { name: 'Карпатська', bonus: 'Додатковий ліжник і +1 до Честі за кожне ткання.' },
+  polissia: { name: 'Дівчина з Полісся', greeting: 'Таки знайшлися на цьому гамірному торзі! Ходімо, покажу, яке зілля я привезла.', bonus: 'На одну порцію більше афин, трав і білих грибів за збір.' },
+  steppe: { name: 'Дівчина зі степу', greeting: 'А я вже й коней напоїла, і за сіно вторгувала. Ходімо подивимось, що везуть із гір.', bonus: 'На крейцар більше за продаж і на порцію більше сіна та молока.' },
+  carpathian: { name: 'Дівчина з Карпат', greeting: 'Придивіться до цього ліжника. Бачите синю смугу? То наш потічок. Сама виткала.', bonus: 'Додатковий ліжник і +1 до Честі за кожне ткання.' },
 } as const
 export type BrideId = keyof typeof brides
 

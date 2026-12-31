@@ -58,8 +58,7 @@ export function roomWalkable(state: GameState, p: Point, end: Point = p) {
     showCradle(state) && intersects(furnishings.cradle, 11) || f.mysnyk && intersects(furnishings.mysnyk, 12))
 }
 
-export function roomPath(state: GameState, to: Point): Point[] {
-  const start = state.room.position
+export function roomPath(state: GameState, to: Point, start = state.room.position): Point[] {
   if (!roomWalkable(state, to)) return []
   const clear = (a: Point, b: Point) => roomWalkable(state, a, b)
   if (clear(start, to)) return [to]

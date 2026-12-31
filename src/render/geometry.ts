@@ -5,8 +5,8 @@ import type { SpriteKey } from './assetPaths'
 // markers use the smaller of the actual texture width and this envelope.
 export const slopeScale = 1.4
 export const siteRadius = (id: BuildingId | 'tent' | 'cabin' | 'garden', fortress = false) =>
-  id === 'cabin' ? (fortress ? 163 : 134) : id === 'tent' ? 67 : id === 'garden' ? 56
-    : isYardProp(id) ? 31 : id === 'gate' ? 42 : 75
+  id === 'cabin' ? (fortress ? 163 : 134) : id === 'tent' ? 67 : id.startsWith('garden') ? 52
+    : isYardProp(id) ? 31 : id === 'woodshed' || id === 'carpentry' ? 52 : id === 'gate' ? 60 : 75
 
 export interface AlphaBounds { minX: number; minY: number; maxX: number; maxY: number }
 

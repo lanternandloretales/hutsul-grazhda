@@ -22,6 +22,23 @@ export class Camera {
   private candidate?: { time: number }
   private keys = new Set<string>()
   indoors = false
+  private room = { zoom: 1, goal: 1, x: 0, y: 0, anchorX: 0, anchorY: 0 }
+
+  // InteriorView first fits the shell into the free viewport. Keep yard and room transforms independent.
+  positionRoom(root: { x: number; y: number; scale: { x: number; set(n: number): void } }, dt: number, sheet: boolean) {
+    const r = this.room
+    const old = r.zoom
+    r.zoom += (r.goal - old) * (1 - Math.exp(-19 * dt))
+    const scale = root.scale.x
+    const cx = root.x + 410 * scale, cy = root.y + 236 * scale
+    const clamp = (n: number, span: number) => Math.min(span, Math.max(-span,n))
+    r.x = clamp(r.anchorX + (r.x - r.anchorX) * r.zoom / old, 275 * scale * (r.zoom - .8))
+    r.y = clamp(r.anchorY + (r.y - r.anchorY) * r.zoom / old, 211 * scale * (r.zoom - .8))
+    if (sheet) return
+    root.x = cx + r.x - 410 * scale * r.zoom
+    root.y = cy + r.y - 236 * scale * r.zoom
+    root.scale.set(scale * r.zoom)
+  }
   get mapCenter(): Point {
     return this.image
       ? { x: this.center.x * mapSize / this.image.width, y: this.center.y * mapSize / this.image.height }
@@ -33,11 +50,17 @@ export class Camera {
   constructor(private canvas: HTMLCanvasElement, private toWorld = project, private image?: { width: number; height: number }) {
     this.center = toWorld(home)
     const zoomBy = (factor: number, x: number, y: number) => {
-      if (this.indoors) return
       const rect = canvas.getBoundingClientRect()
       this.destination = undefined
       this.anchor.x = x - rect.left - rect.width / 2
       this.anchor.y = y - rect.top - rect.height / 2
+      if (this.indoors) {
+        this.onPan?.()
+        this.room.anchorX = this.anchor.x
+        this.room.anchorY = this.anchor.y
+        this.room.goal = Math.max(.85, Math.min(2.25, this.room.goal * factor))
+        return
+      }
       this.targetZoom = Math.max(1, Math.min(2.5, this.targetZoom * factor))
     }
     canvas.addEventListener('wheel', event => {
@@ -46,6 +69,9 @@ export class Camera {
       const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? canvas.clientHeight : 1
       zoomBy(Math.exp(-event.deltaY * unit * .0015), event.clientX, event.clientY)
     }, { passive: false })
+    // WebKit can send the compatibility click to the sheet that just opened
+    // underneath the finger. The canvas already handles the tap on pointerup.
+    canvas.addEventListener('touchend', event => { if (event.cancelable) event.preventDefault() }, { passive: false })
     canvas.addEventListener('pointerdown', event => {
       if (event.button !== 0) return
       this.destination = undefined
@@ -75,7 +101,8 @@ export class Camera {
       }
       previous.x = x
       previous.y = y
-      if (this.indoors || this.contacts.size > 2) return
+      if (this.contacts.size > 2) return
+      if (this.indoors) { this.room.x += dx; this.room.y += dy; return }
       canvas.classList.add('panning')
       this.center = this.clamp({ x: this.center.x - dx / this.scale, y: this.center.y - dy / this.scale })
     }
@@ -191,6 +218,8 @@ export class Camera {
 
   reset(point: Point) {
     this.cancelGesture()
+    this.room.zoom = this.room.goal = 1
+    this.room.x = this.room.y = 0
     this.zoom = 1
     this.resize(this.canvas.clientWidth, this.canvas.clientHeight)
     this.focus(point)

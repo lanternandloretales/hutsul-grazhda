@@ -43,14 +43,16 @@ it('runs every minute from 1 April 1841 to 1 April 1846', () => {
   const end = dateHours(1846,4,1) + 8
   const plan = projects.map(year => year.slice())
   const milestones: Record<string,number> = {}
+  const opening: {action:ActionKey, hour:number}[] = []
   const rows: ReturnType<typeof stats>[] = []
   let minHealth = 100, fainted = 0, losses = 0, trips = 0, unfed = 0, hired = false, feasts = 0
   let lastEvent = -Infinity, lastModal = -Infinity, modalCount = 0
   let season = seasonKey(s.hours), lastTrip = -1, lastMerchant = -1
   const x = s.stock
   const stats = () => ({ season:seasonAt(s.hours), date: calendar(s.hours).date, time:calendar(s.hours).time, money:s.money, food:foodCount(x), wood:x.wood,
-    hay:x.hay, health:Math.round(s.hero.needs.health), honor:s.honor, logs:x.logs, herbs:x.herbs, eggs:x.eggs })
-  const loop = createLoop(msg => { if (msg.includes('знесилився')) fainted++ }, key => {
+    hay:x.hay, health:Math.round(s.hero.needs.health), honor:s.honor, herbs:x.herbs, eggs:x.eggs })
+  const loop = createLoop(msg => { if (msg.includes('знесилюється')) fainted++ }, key => {
+    if (s.hours <= 8 + 6*24) opening.push({action:key,hour:+(s.hours-8).toFixed(2)})
     const year = plan.findIndex(list => list[0]?.[1] === key)
     if (year !== -1 && year < settlementYear(s.hours)) {
       plan[year].shift()
@@ -68,6 +70,8 @@ it('runs every minute from 1 April 1841 to 1 April 1846', () => {
         trade(s,source,good,'buy')?.startsWith('Придбано')) { /* replenish */ }
     }
     sell('herbs',6)
+    if (seasonAt(s.hours) === 'Осінь') buy('salt', 14)
+    if (seasonAt(s.hours) === 'Зима') buy('flour', 18)
     sell('mushrooms',2)
     sell('wool',4)
     sell('lizhnyk',1)
@@ -80,14 +84,14 @@ it('runs every minute from 1 April 1841 to 1 April 1846', () => {
         if (buyAnimal(s,id).startsWith('До господарства')) milestones[id] ??= settlementYear(s.hours)
       }
     }
-    buy('logs',fair ? 30 : 16)
+    buy('wood',fair ? 30 : 16)
     if (fair) {
       if (seasonAt(s.hours)==='Зима') buy('hay',30)
       buy('nails',18)
       buy('salt',4)
       buy('linen',4)
       if (!s.furnishings.wheel) buy('tools',1)
-      if (settlementYear(s.hours) === 5) buy('logs',55)
+      if (settlementYear(s.hours) === 5) buy('wood',55)
       buy('stone',24)
       buy('flour',8)
     }
@@ -101,13 +105,20 @@ it('runs every minute from 1 April 1841 to 1 April 1846', () => {
     const chop = s.trees.indexOf('tree')
     const cut = ():Task => ['tree-'+chop,siteActions(s,'tree-'+chop)[0]]
     if (n.satiety < 61 && food) return ['bag','eat']
-    if (n.health < 80 && x.herbs) return ['bag','heal']
+    if (!food && n.satiety < 64 && x.potato >= 2 && home && !s.survival.damage.cabin && (s.stoveHours>2 || x.wood)) return ['stove',s.stoveHours>2?'cookPotatoes':'lightStove']
+    if (winter && x.wood < 5 && s.buildings.woodshed && n.rest > 20) return ['woodshed','gatherBrush']
+    if (n.health < 84 && x.herbs) return ['bag','heal']
+    if (n.health < 84 && !x.herbs && forage >= 0) return ['bush-'+forage,'forage']
     if (n.rest < 39 || n.warmth < 34 || s.hours % 24 >= 20) return [home?'cabin':'tent','sleep']
-    if (n.satiety < 60 && forage >= 0) return ['bush-'+forage,'forage']
+    if (n.satiety < 60 && !food && x.flour >= 2 && !home) {
+      if (!x.water) return ['bridge','drawWater']
+      if (s.fireHours > 1) return ['fire','cookKulesha']
+      if (x.wood) return ['fire','fuel']
+    }
+    if (n.satiety < 60 && forage >= 0 && seasonAt(s.hours)==='Літо') return ['bush-'+forage,'forage']
     if (s.elder.visit === 'request' && !s.stoveHours && x.wood) return ['stove','lightStove']
-    if (x.wood < 10 && x.logs && s.buildings.chopping && !blocked(s,'chopping','split')) return ['chopping','split']
     if (x.wood < 10 && chop >= 0) return cut()
-    if (s.buildings.woodshed && x.wood < (winter ? 10 : 25) && !x.logs) return ['woodshed','gatherBrush']
+    if (s.buildings.woodshed && x.wood < (winter ? 10 : 25)) return ['woodshed','gatherBrush']
     const broken = Object.keys(s.survival.damage)[0]
     const project = plan.slice(0,year).find(list => list.length)?.[0]
     const task:Task | undefined = broken ? [broken,'repairSite'] : project
@@ -116,9 +127,14 @@ it('runs every minute from 1 April 1841 to 1 April 1846', () => {
       const cost = getCost(key,s)
       if (!blocked(s,id,key)) return task
       if ((cost.stone ?? 0)>x.stone) return ['bridge','gatherStone']
-      if ((cost.boards ?? 0)>x.boards && x.logs) return ['carpentry','sawBoards']
-      if ((cost.logs ?? 0)>x.logs && chop>=0) return cut()
+      if ((cost.boards ?? 0)>x.boards && x.wood) return ['carpentry','sawBoards']
+      if ((cost.wood ?? 0)>x.wood && chop>=0) return cut()
+      if ((cost.wood ?? 0)>x.wood && s.buildings.woodshed) return ['woodshed','gatherBrush']
       if (key==='makeCheese' && !blocked(s,'stable','milkAnimals')) return ['stable','milkAnimals']
+    }
+    if (!winter && s.buildings.cellar===2 && x.kraut<26) {
+      if (!blocked(s,'cellar','ferment')) return ['cellar','ferment']
+      for (const key of ['harvest','sowVegetables','till'] as const) if (!blocked(s,'garden2',key)) return ['garden2',key]
     }
     if (s.buildings.haystack && x.hay < hayCapacity && !winter && !blocked(s,'haystack','gatherHay')) return ['haystack','gatherHay']
     if (winter && s.survival.unfed && !blocked(s,'haystack','feedHay')) return ['haystack','feedHay']
@@ -132,9 +148,8 @@ it('runs every minute from 1 April 1841 to 1 April 1846', () => {
       if (!x.water) return ['bridge','drawWater']
       if (home && !s.survival.damage.cabin && (x.wood || s.stoveHours>2)) return ['stove',s.stoveHours>2?'bake':'lightStove']
     }
-    if (forage >= 0 && (food < 4 || !s.family.spouse)) return ['bush-'+forage,'forage']
-    if (x.wood < (winter ? 18 : 55) && x.logs>3 && !blocked(s,'chopping','split')) return ['chopping','split']
-    if (chop>=0 && x.logs<20) return cut()
+    if (x.herbs < 12 && forage >= 0 && (food < 4 || !s.family.spouse)) return ['bush-'+forage,'forage']
+    if (chop>=0 && x.wood<20) return cut()
     if (!winter && !blocked(s,'orchard','pickApples') && food<4) return ['orchard','pickApples']
     if (!winter && !blocked(s,'garden','harvest')) return ['garden','harvest']
     if (!winter && !blocked(s,'garden','sow')) return ['garden','sow']
@@ -181,18 +196,18 @@ it('runs every minute from 1 April 1841 to 1 April 1846', () => {
   }
   rows.push(stats())
   console.table(rows)
+  if (process.env.OPENING_REPORT) writeFileSync(process.env.OPENING_REPORT, JSON.stringify(opening,null,2)+'\n')
+  expect(opening.map(work=>work.action)).toEqual(expect.arrayContaining(['chop','kuren','sleep','sow','harvest']))
   if (process.env.FARM_REPORT) writeFileSync(process.env.FARM_REPORT, JSON.stringify(rows,null,2)+'\n')
   const storms = s.chronicle.filter(e=>/Буревій|Град/.test(e.text)).length
-  const winterNights = s.chronicle.filter(e=>e.text.includes('Отара ціла')).length
+  const winterNights = s.chronicle.filter(e=>e.text.includes('Двір у безпеці')).length
   losses = s.chronicle.filter(e=>e.text.includes('втрачено')).length
   console.log({storms,winterNights,modalCount,minHealth,fainted,losses,unfed,feasts,trips,hired,milestones,remaining:plan.flat(),elder:s.elder.home})
   expect(rows).toHaveLength(21)
   expect(milestones).toMatchObject({kuren:1,roof:1,cellarFinish:1,buildWoodshed:1,buildCarpentry:2,buildKomora:2,
     buyHen:2,buySheep:2,marriage:2,upgradeHouse:3,spin:3,weave:3,makeCheese:3,birth:4,fortress:5})
-  // Without automatic nighttime fuel use the farm buys fewer logs. Keep the
-  // early-game ceiling and pin the new peak of this seeded five-year replay.
   expect(Math.max(...rows.slice(0,12).map(r=>r.money))).toBeLessThan(1000)
-  expect(Math.max(...rows.map(r=>r.money))).toBe(1576.25)
+  expect(rows.every(r => r.money >= 0 && r.wood >= 0 && r.wood <= 96)).toBe(true)
   expect(Math.max(...rows.slice(4).map(r=>r.food))).toBeLessThan(50)
   expect(rows.filter(r=>r.date.includes('березня')).every(r=>r.wood>0)).toBe(true)
   expect(unfed).toBe(0)

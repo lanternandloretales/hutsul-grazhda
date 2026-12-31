@@ -1,3 +1,4 @@
+import { reconcileMeals } from './hearth'
 import { gain } from '../entities/mastery'
 import type { GameState } from '../core/state'
 import { food } from './actions'
@@ -16,6 +17,7 @@ export function answerGuest(state: GameState, reply: Reply, notify?: (text: stri
     const meal = food(state)
     if (!meal) return
     state.stock[meal]--
+    reconcileMeals(state)
     state.stock.wood += 4
     state.stock.flour += 3
     state.honor += 3
@@ -27,6 +29,6 @@ export function answerGuest(state: GameState, reply: Reply, notify?: (text: stri
   }
   if (reply !== 'turnAway') gain(state.dynasty.skills, 'trade', 8, notify, state.hero.name)
   state.guest.phase = 'leaving'
-  return reply === 'share' ? 'Петро подякував і залишив дрова та борошно.'
+  return reply === 'share' ? 'Петро подякував і залишив дерево й борошно.'
     : reply === 'greet' ? 'Петро залишив дві садивні бульби.' : 'Петро мовчки рушив додому.'
 }

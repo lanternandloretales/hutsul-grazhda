@@ -7,7 +7,8 @@ import { contracts, duties, newDescendant, newHand, paths, rankPace, traitPair, 
   type ChildPath, type Contract, type Duty, type Hand, type WageGood } from '../entities/dynasty'
 import { type BrideId, randomName, sonsNames, womenNames, type ChildKind } from '../entities/family'
 import { goods, edibleGoods, foodCount } from '../entities/inventory'
-import { heroStart, bushes, mushrooms } from '../world/map'
+import { cookingPace, reconcileMeals, stoveBenefit } from './hearth'
+import { gardenIds, heroStart, bushes, mushrooms } from '../world/map'
 import { actions, blocked, resumable, bushId, mushroomId, type ActionKey } from './actions'
 import { changeMood, queueEvent } from './community'
 import { hasInterior } from './construction'
@@ -20,7 +21,7 @@ const forageJobs: Job[] = bushes.map((_, index) => [bushId(index), 'forage'])
 const mushroomJobs: Job[] = mushrooms.map((_, index) => [mushroomId(index), 'pickMushrooms'])
 const jobLists: Record<Duty, readonly Job[]> = {
   cooking: [['stove', 'bake'], ['stove', 'lightStove'], ['dairy', 'makeBudz']],
-  garden: [['garden', 'harvest'], ['garden', 'sow'], ['garden', 'till']],
+  garden: gardenIds.flatMap((id): Job[] => [[id,'harvest'],[id,id === 'garden' ? 'sow' : id === 'garden2' ? 'sowVegetables' : 'sowCorn'],[id,'till']]),
   animals: [['stable', 'milkAnimals'], ['stable', 'shearSheep'], ['coop', 'collectEggs'], ['apiary', 'collectHoney']],
   textiles: [['loom', 'weave'], ['wheel', 'spin']],
   gathering: [['orchard', 'pickApples'], ...mushroomJobs, ...forageJobs, ['haystack', 'gatherHay']],
@@ -39,7 +40,7 @@ export const canBirth = (state: GameState) =>
     state.hours - child.bornAt < yearHours)
 
 export function betroth(state: GameState, bride: BrideId) {
-  if (state.family.spouse || !openMarket(state, 'fair') || !away(state, 'hero')) return false
+  if (state.honor < 0 || state.family.spouse || !openMarket(state, 'fair') || !away(state, 'hero')) return false
   state.family.courtship = bride
   return true
 }
@@ -56,7 +57,7 @@ export function marry(state: GameState, name: string) {
   state.furnishings.pokut = 1
   state.furnishings.rug = 1
   queueEvent(state, 'wedding', `wedding-${state.dynasty.generation}`)
-  writeChronicle(state, `Весілля · ${state.hero.name} і ${name}.`)
+  writeChronicle(state, `Весілля — ${state.hero.name} і ${name}.`)
   return true
 }
 
@@ -65,7 +66,7 @@ export function birth(state: GameState, kind: ChildKind, name: string) {
   state.family.children.push({ name, kind, bornAt: state.hours })
   state.dynasty.children.push(newDescendant(state.dynasty.generation))
   queueEvent(state, 'christening', `child-${state.family.children.length}`)
-  writeChronicle(state, `${kind === 'daughter' ? 'Народилася донька' : 'Народився син'} · ${name}.`)
+  writeChronicle(state, `${kind === 'daughter' ? 'Народилася донька' : 'Народився син'} — ${name}.`)
   return true
 }
 
@@ -74,8 +75,8 @@ export function choosePath(state: GameState, index: number, path: ChildPath) {
   const profile = state.dynasty.children[index]
   if (!child || childAge(state, index) < 12 || profile.path || index === state.dynasty.currentHeir) return
   profile.path = path
-  writeChronicle(state, `${child.name} обирає життєвий шлях · ${paths[path].toLowerCase()}.`)
-  return `Обрано шлях · ${paths[path]}.`
+  writeChronicle(state, `${child.name} обирає життєвий шлях — ${paths[path].toLowerCase()}.`)
+  return `Обрано шлях — ${paths[path]}.`
 }
 
 export function marryChild(state: GameState, index: number) {
@@ -84,9 +85,9 @@ export function marryChild(state: GameState, index: number) {
   if (!child || childAge(state, index) < 18 || profile.partner || index === state.dynasty.currentHeir || away(state, index)) return
   profile.partner = randomName(child.kind === 'son' ? womenNames : sonsNames)
   changeMood(state, 5)
-  writeChronicle(state, `Весілля в родині · ${child.name} і ${profile.partner}.`)
+  writeChronicle(state, `Весілля в родині — ${child.name} і ${profile.partner}.`)
   queueEvent(state, 'wedding', `kin-${index}`)
-  return `Родина святкує шлюб · ${child.name} і ${profile.partner}.`
+  return `Родина святкує шлюб — ${child.name} і ${profile.partner}.`
 }
 
 export function succeed(state: GameState) {
@@ -96,6 +97,7 @@ export function succeed(state: GameState) {
   const child = family.children[index]
   const profile = dynasty.children[index]
   const previous = hero.name
+  const previousWoman = dynasty.currentHeir !== undefined && family.children[dynasty.currentHeir].kind === 'daughter'
   const death = heroAge(state) >= 70
   dynasty.generation++
   dynasty.currentHeir = index
@@ -119,7 +121,7 @@ export function succeed(state: GameState) {
   hero.needs = { health: profile.hand.health, warmth: 75, rest: 85, satiety: 75 }
   Object.assign(hero.position, heroStart)
   if (death) queueEvent(state, 'memorial', `generation-${dynasty.generation - 1}`)
-  const message = `${previous} ${death ? 'відійшов. Господарство успадковує' : 'передає господарство. Новий господар'} ${child.name}. Покоління ${dynasty.generation}.`
+  const message = `${previous} ${death ? (previousWoman ? 'відійшла.' : 'відійшов.') + ' Господарство успадковує' : 'передає господарство. Справу продовжує'} ${child.name}. Покоління ${dynasty.generation}.`
   writeChronicle(state, message)
   return message
 }
@@ -131,10 +133,10 @@ export function prioritize(state: GameState, duty: Duty) {
 export function requestDuty(state: GameState, duty: Duty) {
   if (!state.family.spouse || away(state, 'spouse')) return 'Дайте наказ, коли подружжя буде вдома.'
   const target = availableJob(state, duty, state.dynasty.spouse, true)
-  if (!target) return `Зараз немає доступної роботи · ${duties[duty]}.`
+  if (!target) return `Зараз немає доступної роботи — ${duties[duty]}.`
   if (state.dynasty.spouse.job?.duty !== duty) state.dynasty.spouse.job = undefined
   state.dynasty.urgent = duty
-  return `Ручний наказ · ${duties[duty]}.`
+  return `Ручний наказ — ${duties[duty]}.`
 }
 
 export function hire(state: GameState, contract: Contract, good: WageGood) {
@@ -149,7 +151,7 @@ export function hire(state: GameState, contract: Contract, good: WageGood) {
     contract, good, payAt: state.hours + 7 * 24,
     endsAt: offer.days ? state.hours + offer.days * 24 : 0, hand: newHand(),
   })
-  return `Найнято · ${offer.name}. Щотижнева оплата · ${offer.pay} кр. і 1 × ${goods[good]}.`
+  return `Найнято — ${offer.name}. Щотижнева оплата — ${offer.pay} кр. і 1 × ${goods[good]}.`
 }
 
 function availableJob(state: GameState, duty: Duty, hand: Hand, urgent = false) {
@@ -158,6 +160,7 @@ function availableJob(state: GameState, duty: Duty, hand: Hand, urgent = false) 
   const stock = state.stock
   return jobLists[duty].find(([target, action]) => {
     if (!urgent) {
+      if (action === 'sowVegetables' && stock.vegetables >= 8 || action === 'sowCorn' && stock.corn >= 8) return false
       if (action === 'sow' && (stock.potato >= 8 || stock.seed >= 12 && foodCount(stock) >= 8)) return false
       if (action === 'milkAnimals' && stock.milk >= 4 || action === 'collectEggs' && stock.eggs >= 8 ||
         action === 'shearSheep' && stock.wool >= 10 || action === 'collectHoney' && stock.honey >= 6 ||
@@ -189,7 +192,7 @@ function work(state: GameState, hand: Hand, seed: number, priorities: readonly D
   const job = hand.job
   if (!job) return
   if (!isInteriorTarget(job.target) && peakStorm(stormProgress(state.hours))) return
-  job.progress += hours * skillPace(hand.skills, job.action) * rankPace(hand.practice) * (hand.health / 200 + .5) *
+  job.progress += hours * cookingPace(state, job.target, job.action) * skillPace(hand.skills, job.action) * rankPace(hand.practice) * (hand.health / 200 + .5) *
     traitPair(seed).reduce((rate, trait) => rate * traits[trait].pace, 1)
   if (job.progress + 1e-8 < actions[job.action].hours) return
   delete hand.job
@@ -203,7 +206,7 @@ function work(state: GameState, hand: Hand, seed: number, priorities: readonly D
   hand.today ??= {}
   hand.today[job.duty] = (hand.today[job.duty] ?? 0) + 1
   hand.practice += actions[job.action].hours
-  if (urgent) notify(`Ручний наказ виконано · ${actions[job.action].name}.`)
+  if (urgent) notify(`Доручення виконано. ${actions[job.action].name}.`)
   return urgent
 }
 
@@ -214,7 +217,7 @@ export function updateHousehold(state: GameState, hours: number, notify: Notice)
     if (work(state, dynasty.spouse, dynasty.generation, dynasty.priorities, hours, notify, dynasty.urgent)) dynasty.urgent = undefined
     // The site might have changed while the spouse was on the way to the work.
     if (dynasty.urgent && !dynasty.spouse.job && !availableJob(state, dynasty.urgent, dynasty.spouse, true)) {
-      notify('Ручний наказ скасовано. Місце або припаси вже недоступні.')
+      notify('Доручення довелося відкласти. Перевірте місце роботи й припаси.')
       dynasty.urgent = undefined
     }
   }
@@ -249,17 +252,19 @@ export function closeWorkday(state: GameState, notify: Notice) {
   dynasty.children.forEach((child, i) => tally(family.children[i].name, child.hand))
   const mouths = Number(!!family.spouse && !away(state,'spouse')) + dynasty.workers.length +
     Number(['winter','resident'].includes(state.elder.home)) +
-    family.children.filter((_, i) => i !== dynasty.currentHeir && childAge(state,i) < 18 && !away(state,i)).length
+    family.children.filter((_, i) => i !== dynasty.currentHeir && !away(state,i)).length
   let portions = 0
-  for (const good of ['potato','eggs',...edibleGoods] as const) {
+  for (const good of [...edibleGoods] as const) {
     const quantity = Math.min(mouths - portions, stock[good])
     stock[good] -= quantity
     portions += quantity
     if (portions === mouths) break
   }
+  reconcileMeals(state)
   if (mouths) {
+    if (state.stoveHours > 0 && family.spouse && state.stoveLevel >= 3 && portions === mouths) changeMood(state, stoveBenefit(state).rest - 2)
     if (portions < mouths) changeMood(state,-1)
-    lines.push('Вечеря · ' + portions + ' з ' + mouths + ' порцій')
+    lines.push('За вечерею вистачило їжі для ' + portions + ' з ' + mouths + ' людей')
   }
   if (lines.length) {
     dynasty.report = lines.join('. ').slice(0, 1000)
@@ -273,7 +278,7 @@ export function hourlyPayroll(state: GameState, notify: Notice) {
   dynasty.workers = dynasty.workers.filter(worker => {
     const offer = contracts[worker.contract]
     if (worker.endsAt && state.hours >= worker.endsAt) {
-      notify(`Сезонний найм завершився · ${offer.name}.`)
+      notify(`Сезонний найм завершився — ${offer.name}.`)
       return false
     }
     if (state.hours < worker.payAt) return true

@@ -1,17 +1,22 @@
+import { inactive, listen } from '../platform/telegram'
+
 // The window can lose focus while still visible, and pagehide can precede
 // visibilitychange when the browser puts the page in its back/forward cache.
 export function pageClock(onPause: (paused: boolean) => void) {
   let away = false
-  let paused = document.hidden || !document.hasFocus()
+  let chat = inactive()
+  let paused = chat || document.hidden || !document.hasFocus()
   let skipElapsed = true
 
   function sync() {
-    const next = away || document.hidden || !document.hasFocus()
+    const next = chat || away || document.hidden || !document.hasFocus()
     if (next === paused) return
     paused = next
     skipElapsed = true
     onPause(paused)
   }
+  listen('activated', () => { chat = false; sync() })
+  listen('deactivated', () => { chat = true; sync() })
   window.addEventListener('blur', sync)
   window.addEventListener('focus', sync)
   window.addEventListener('pagehide', () => { away = true; sync() })

@@ -1,3 +1,5 @@
+import { grazingStock } from './survival'
+import { reconcileMeals } from './hearth'
 import { calendarYear, dateHours, seasonAt, settlementYear } from '../core/calendar'
 import { writeChronicle } from '../core/chronicle'
 import type { GameState } from '../core/state'
@@ -57,7 +59,7 @@ export function availableElderVisit(state: GameState): ElderVisit | undefined {
   if (year >= 2 && !elder.endorsed) return 'endorse'
   if (year >= 4 && elder.decisionYear < year && ['alone', 'distance'].includes(elder.home)) return 'request'
   if (year !== 1) return
-  if (!elder.coldAdvice && (seasonAt(state.hours) === 'Осінь' || seasonAt(state.hours + 168) === 'Зима')) return 'cold'
+  if (!elder.coldAdvice && ['Осінь','Зима'].includes(seasonAt(state.hours))) return 'cold'
   if (!elder.helped && (state.stock.salt === 0 || foodCount(state.stock) + state.stock.flour <= 2)) return 'help'
   if (!elder.rainAdvice && ['rain', 'storm'].includes(weatherAt(state.hours + 9))) return 'rain'
 }
@@ -79,7 +81,7 @@ export function updateElder(state: GameState, notify: (message: string) => void)
       writeChronicle(state, 'На сході громади Старий згадав, як ми носили йому гостинці. Сусіди схвально закивали.')
     } else if (elder.home === 'declined') {
       changeMood(state, -2)
-      writeChronicle(state, 'За вечерею згадали, як Старий пішов від нашого порога. За столом надовго стихли голоси.')
+      writeChronicle(state, 'Досі бачу, як Старий спускається з гори. Чом я тоді не гукнув навздогін?')
     }
   }
   if (elderLodges(state)) {
@@ -119,39 +121,45 @@ const winterStores = { wood: 3, flour: 2 }
 
 export function elderCard(state: GameState, compromise = false): { text: string; choices: { id: string; label: string; disabled?: boolean; hint?: string }[] } {
   const { visit, helped, home, taughtChildren } = state.elder
+  const house = hasInterior(state.plots.cabin.stage)
+  const winter = seasonAt(state.hours) === 'Зима'
+  const family = state.family.spouse ? 'Удвох і люта зима коротша. ' : ''
+  const hearth = house ? state.stoveHours ? 'у теплій хаті' : 'при печі' : 'біля ватри'
+  const cattle = grazingStock(state) > 0
+  const sheltered = state.buildings.woodshed ? 'Під дровітнею сухо, буде чим грітися.' : 'Склади дерево під накриття.'
   switch (visit) {
-    case 'intro': return { text: '«Здоров будь, вояче! А пам’ятаєш, як ми з тобою стрілися дорогою з села? От і та вільна поляна, про яку я тобі казав. Тут, на Верховині, високо над селом, ні панщина, ні податки не дістануть. Добре місце почати життя по службі.\n\nДо вечірнього холоду нарубай дров і колод. Ватру бережи. З двох колод постав каркас навколо намету, на покриття відклади дві одиниці дров, а там і за зруб візьмемося».',
+    case 'intro': return { text: state.camp === 'tent' && !house && state.plots.cabin.stage === 'empty' && !state.family.spouse && !winter ? '«Здоров будь, вояче! Пізнаєш поляну, про яку я казав дорогою з села? Чуєш, як шумить потічок? Вода тут близько, а від вітру заступають смереки.\n\nДо вечора постав курінь. Зрубай одну смереку — вистачить і на каркас, і на покрівлю. Ще й до ватри буде що підкласти».' : '«От і зустрілися знову! ' + family + 'Посидьмо ' + hearth + '. Добрий сусід ближчий за далеку рідню».',
       choices: [{ id: 'listen', label: 'Подякувати за пораду' }] }
-    case 'rain': return { text: '«Хмара за Чорногорою важка. До зливи підтягни розтяжки й забери борошно під накриття».',
+    case 'rain': return { text: '«Хмара за Чорногорою важка. ' + (state.buildings.komora ? 'Добре, що мішки в коморі.' : 'Сховай борошно, поки сухо.') + (house ? ' Перечекаймо при печі».' : ' Злива й добру ватру загасить».'),
       choices: [{ id: 'listen', label: 'Запам’ятати пораду про зливу' }] }
-    case 'cold': return { text: '«Засніжить, і стежок не стане. Наколи дров завчасно: вночі одних жарин замало».',
+    case 'cold': return { text: '«' + family + (winter ? 'Замело вже стежки. ' : 'Засніжить, і стежок не стане. ') + sheltered + (cattle ? ' А сіно в яслах перевір до ночі».' : ' Бо на самих жаринах до ранку не перебудеш».'),
       choices: [{ id: 'listen', label: 'Підготуватися до холодів' }] }
     case 'help': return { text: '«Ці гори й мене колись випробували. Маю трохи солі й борошна. Що тобі потрібніше?»',
-      choices: [{ id: 'salt', label: 'Узяти сіль · +2', disabled: helped },
-        { id: 'flour', label: 'Узяти борошно · +3', disabled: helped }, { id: 'listen', label: 'Подякувати й відмовитись' }] }
+      choices: [{ id: 'salt', label: 'Узяти сіль +2', disabled: helped },
+        { id: 'flour', label: 'Узяти борошно +3', disabled: helped }, { id: 'listen', label: 'Подякувати й відмовитись' }] }
     case 'endorse': return { text: '«Я поручився за тебе перед ґаздами. Тепер на ярмарку тебе знають, а на толоці знайдеться місце й тобі».',
-      choices: [{ id: 'listen', label: 'Познайомитися з громадою · відкрити ярмарок і толоку' }] }
+      choices: [{ id: 'listen', label: 'Познайомитися з громадою — відкрити ярмарок і толоку' }] }
     case 'request': return compromise ? { text: '«Можу перебути у вас до весни. А якщо місця нема, й гостинець до моєї хати буде розрадою».',
       choices: [
-        { id: 'winter', label: 'Дати притулок на зиму · −3 Дрова, −2 Борошно, +3 Честь, +5 настрій',
+        { id: 'winter', label: 'Прихистити до весни (дерево −3, борошно −2, честь +3, настрій +5)',
           disabled: !hasInterior(state.plots.cabin.stage) || !has(state.stock, winterStores),
-          hint: 'Потрібні готова хата й запас дров та борошна.' },
-        { id: 'distance', label: 'Допомагати здалеку · −1 Їжа, +1 Честь, +2 настрій', disabled: !foodCount(state.stock) },
-      ] } : { text: '«Руки вже не ті. У моїй хатині холодно. Чи приймеш мене на свою ґражду?»',
+          hint: 'Потрібні готова хата й запас дерева та борошна.' },
+        { id: 'distance', label: 'Занести гостинець (їжа −1, честь +1, настрій +2)', disabled: !foodCount(state.stock) },
+      ] } : { text: '«Руки вже не ті. У моїй хатині холодно. Чи приймеш мене до себе?»',
       choices: [
-        { id: 'accept', label: 'Прийняти до себе · +6 Честь, +10 настрій', disabled: !warmHouse(state),
+        { id: 'accept', label: 'Запросити жити разом (честь +6, настрій +10)', disabled: !warmHouse(state),
           hint: 'Потрібна готова хата з розпаленою піччю.' },
-        { id: 'compromise', label: 'Перезимувати в нас / допомагати здалеку' },
-        { id: 'decline', label: 'Відмовити · −5 Честь, −4 настрій' },
+        { id: 'compromise', label: 'Порадитися, як іще допомогти' },
+        { id: 'decline', label: 'Відмовити (честь −5, настрій −4)' },
       ] }
   }
   if (state.hours < state.elder.adviceUntil) return {
-    text: '«Торкнися смереки й обери „Рубати“. З двох колод постав каркас куреня на місці намету, а на покрівлю відклади дві одиниці дров. Лишиться колода — постав її для рубання. На ній і наколеш дров. Води набери біля кладки праворуч. Звариш на вогні кулешу із двох мірок борошна та відра води. З молоком чи бринзою вийде банош».',
+    text: '«' + (state.buildings.well ? 'Вода з твоєї криниці добра.' : 'По воду йди праворуч, до потічка.') + ' На відро води візьми дві мірки борошна — вийде кулеші на два рази. А як промокнеш, завари собі чаю. Зілля знайдеш під кущами афин».',
     choices: [],
   }
   return { text: home === 'winter' ? '«Дякую, що дав місце біля печі. Як стежки відтануть, піду до своєї хати».'
-    : taughtChildren ? '«Діти вже знають, як вернутися додому в тумані. Скоро я навчу їх і коляд».'
-    : '«Добре тут у вас. Як діти підростуть, покажу їм стежки й навчу наших коляд».', choices: [] }
+    : taughtChildren && state.family.children.length ? '«Діти вже знають, як вернутися додому в тумані. Скоро я навчу їх і коляд».'
+    : '«Люблю оцю пору, коли можна сісти при вікні й послухати потічок».', choices: [] }
 }
 
 export function answerElder(state: GameState, id: string) {
@@ -200,7 +208,7 @@ export function answerElder(state: GameState, id: string) {
           elder.home = 'distance'
           // Use the same foods as the hero's normal meal.
           for (const key of edibleGoods) {
-            if (state.stock[key] > 0) { state.stock[key]--; break }
+            if (state.stock[key] > 0) { state.stock[key]--; reconcileMeals(state); break }
           }
           state.honor++
           changeMood(state, 2)
@@ -214,14 +222,14 @@ export function answerElder(state: GameState, id: string) {
       break
   }
   const titles: Record<ElderVisit, string> = {
-    intro: 'Знайомство з Дідом', rain: 'Дідова порада перед зливою', cold: 'Дідова порада перед зимою',
+    intro: 'Дід навідався до нас і поділився першою наукою', rain: 'Дід угледів зливу раніше, ніж потемніло небо', cold: 'Досі чую, як Дід велів берегти сухе дерево',
     help: 'Дідова допомога', endorse: 'Дід поручився перед громадою', request: 'Дід попросив прихистку',
   }
   const memory: Record<string,string> = {
     accept: 'Ми посунули лаву до печі. Віднині Старий житиме з нами під одним дахом.',
     winter: 'До весняної відлиги місце біля нашої печі належить Старому.',
     distance: 'Стежкою до Старого понесли гостинець. Він обіцяв навідатися через рік.',
-    decline: 'Старий подався своєю стежкою. Двері за ним довго не зачиняли.',
+    decline: 'Старий пішов сам. На повороті ще раз озирнувся.',
   }
   state.community.lastStoryAt = state.hours
   writeChronicle(state, memory[id] ?? titles[visit] + '.')

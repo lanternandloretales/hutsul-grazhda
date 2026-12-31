@@ -6,7 +6,7 @@ export type Effect = 'axe' | 'fall' | 'step' | 'hammer' | 'stone' | 'saw' | 'wat
 
 export function workEffect(action: ActionKey, stroke: number): Effect | undefined {
   switch (action) {
-    case 'chop': case 'chopGrove': case 'split': case 'uproot': return 'axe'
+    case 'chop': case 'chopGrove': case 'uproot': return 'axe'
     case 'clear': case 'gatherStone': case 'honeAxe': return 'stone'
     case 'drawWater': return 'water'
     case 'sawBoards': return 'saw'
