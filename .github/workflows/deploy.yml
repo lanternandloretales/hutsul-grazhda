@@ -25,10 +25,10 @@ jobs:
       - run: npm run build
       - name: Verify optimized Pages bundle
         run: |
+          test -s dist/index.html
           test -s dist/assets/characters/hero_daily_full.webp
-          test "$(find dist/assets -name '*.png' | wc -l)" -eq 4
           du -sh dist
-          test "$(du -sb dist | cut -f1)" -lt 1000000000
+          test "$(du -sb dist | cut -f1)" -lt 950000000
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
