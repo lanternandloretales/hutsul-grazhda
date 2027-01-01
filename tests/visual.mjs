@@ -60,6 +60,8 @@ try {
     s.lastSpeed = 4
     return s
   })
+  await click('[data-begin]')
+  await click('[data-random-name]')
   await loc('[data-names] button[type=submit]').click()
   const load = async state => {
     await loc('[data-import-file]').setInputFiles({ name:'fixture.json', mimeType:'application/json', buffer:Buffer.from(JSON.stringify(state)) })
@@ -151,6 +153,24 @@ try {
   await click('[data-free-time]')
   await expect(loc('[data-speed="4"]')).toHaveAttribute('aria-pressed','true')
   await click('[data-free-time]')
+  await expect(loc('[data-speed="0"]')).toHaveAttribute('aria-pressed','true')
+  // Resume a nearly finished roof, use the one-order speed control, then verify the chapter artwork.
+  await page.setViewportSize({width:393,height:760})
+  const building = structuredClone(fixture)
+  building.hours = 12
+  building.lastSpeed = 1
+  building.camp = 'kuren'
+  building.plots.cabin.stage = 'rafters'
+  building.pausedWork = [{action:'roof',target:'cabin',progress:13}]
+  Object.assign(building.stock,{ wood:12, nails:8 })
+  await load(building)
+  await click('[data-menu=build]')
+  await click('[data-build=cabin][data-action=roof]')
+  await click('[data-boost]')
+  await expect(loc('[data-job-status]')).toHaveText('⏩ 4×')
+  await expect(loc('[data-moment]')).toContainText('Перша власна колиба',{timeout:22000})
+  await snap('09-moment')
+  assert.ok(await loc('.moment-art').evaluate(image=>image.naturalWidth>0))
   await expect(loc('[data-speed="0"]')).toHaveAttribute('aria-pressed','true')
   assert.deepEqual(errors, [])
 } finally {

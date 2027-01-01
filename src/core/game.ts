@@ -1,5 +1,5 @@
 import { durationText, signed } from './uk'
-import { calendar, seasonAt, seasonKey, secondsPerDay } from './calendar'
+import { dateHours, calendar, seasonAt, seasonKey, secondsPerDay } from './calendar'
 import { barrelCapacity, peakStorm, stormProgress, weatherAt } from './weather'
 import { writeChronicle } from './chronicle'
 import type { GameState, Speed } from './state'
@@ -18,12 +18,14 @@ import { isInteriorTarget } from '../systems/interior'
 import { wildlifeEncounterAtHour, wildlifeEvents } from '../systems/wildlife'
 import { announceNext, storyDue, updateCommunity } from '../systems/community'
 import { updateElder } from '../systems/elder'
+import { onTrail, travelKit } from '../systems/journey'
 import { away, updateMarket } from '../systems/market'
 import { closeWorkday, householdDay, hourlyPayroll, updateHousehold } from '../systems/dynasty'
 import { damageAt, toolRates, updateSurvival } from '../systems/survival'
 import { craftFor, practice, skillPace, tier } from '../entities/mastery'
 import { rankPace, traitPair, traits } from '../entities/dynasty'
 
+const firstSpring = dateHours(1842,3,1)
 const step = 1 / 60
 const clamp = (value: number) => Math.min(100, Math.max(0, value))
 const axeWork = ['chop', 'chopGrove', 'uproot']
@@ -107,7 +109,7 @@ function walkToWork(state: GameState, job: Order, movement: WorkMovement, stride
     }
     return followRoom(state, movement.path, job.target)
   }
-  if (job.target === 'bag' || job.target === 'furnish') return true
+  if (onTrail(job.target) || job.target === 'bag' || job.target === 'furnish') return true
   const { position } = state.hero
   const target = sitePosition(state, job.target)
   if (movement.job !== job || movement.destination !== target) {
@@ -168,9 +170,22 @@ function followRoom(state: GameState, path: Point[], target?: RoomTarget) {
 
 export interface WalkingRoute { path: readonly Point[]; target?: string }
 interface RoomWalk { path: Point[]; target?: RoomTarget; arrive?: () => void }
-export function createLoop(notify: Notice, onFinish: (action: ActionKey) => void = () => {}, onQuench?: () => void) {
+function undisturbed(s: GameState) {
+  return !s.wildlifeEncounter && (!s.elder.visit || s.elder.visit === 'intro') && !s.community.pending.length &&
+    s.guest.phase !== 'arriving' && s.guest.phase !== 'waiting' && s.market.merchantUntil <= s.hours &&
+    !s.market.trip && weatherAt(s.hours) !== 'storm'
+}
+
+export function canBoost(s: GameState) {
+  const head = s.hero.queue[0]
+  return s.speed === 1 && !!head && actions[head.action].hours >= 1 && head.action !== 'sleep' &&
+    head.action !== 'warm' && head.action !== 'restBench' && undisturbed(s)
+}
+
+export function createLoop(notify: Notice, onFinish: (action: ActionKey, previous:GameState['stock']) => void = () => {}, onQuench?: () => void) {
   // Carry fractional minutes across frames. Recalculate the rate at each minute
   // boundary so a long frame cannot accelerate the next queued task.
+  let boosted: Order | undefined
   let remainder = 0
   let onArrival: (() => void) | undefined
   let manualTarget: string | undefined
@@ -180,6 +195,20 @@ export function createLoop(notify: Notice, onFinish: (action: ActionKey) => void
   const guestPath: Movement = { path: [] }
   const activity: Activity = { walking: false }
   return {
+    boost(s: GameState) { if (canBoost(s)) boosted = s.hero.queue[0] },
+    boosted(s: GameState) { return !!boosted && boosted === s.hero.queue[0] && canBoost(s) },
+    normal(s: GameState) {
+      boosted = undefined
+      this.stopFastSleep(s)
+    },
+    stopFastSleep(s: GameState) {
+      const job = s.hero.queue[0]
+      if (job?.sleepStart) job.sleepStart.normal = true
+    },
+    fastSleep(s: GameState) {
+      const job = s.hero.queue[0]
+      return !!job?.sleepStart && !job.sleepStart.normal && undisturbed(s)
+    },
     routeFor(state: GameState, indoors: boolean): WalkingRoute | undefined {
       if (indoors && roomWalk.path.length) return roomWalk
       if (!indoors && manualPath.length) return { path: manualPath, target: manualTarget }
@@ -193,6 +222,7 @@ export function createLoop(notify: Notice, onFinish: (action: ActionKey) => void
     reset() {
       onArrival = undefined
       remainder = 0
+      boosted = undefined
       roomWalk = { path: [] }
       manualPath = []
       activity.walking = false
@@ -244,17 +274,28 @@ export function createLoop(notify: Notice, onFinish: (action: ActionKey) => void
       state.lastSpeed = state.speed
       while (seconds > 0 && state.speed && !state.wildlifeEncounter) {
         const head = state.hero.queue[0]
-        // A day lasts 300 s. Use a compressed sleep clock (3×) with an 8–10× ramp.
-        const rate = head?.sleepStart && !away(state, 'hero')
-          ? 3 * (8 + 2 * Math.min(1, head.progress * 2, Math.max(0, actions.sleep.hours - head.progress) * 2))
-          : state.speed
+        // Temporary rates never overwrite the player's speed or leak to the next order.
+        if (!this.boosted(state)) boosted = undefined
+        let rate:number = boosted ? 4 : state.speed
+        if (head?.sleepStart && !head.sleepStart.normal) {
+          if (!undisturbed(state)) head.sleepStart.normal = true
+          else {
+            const remaining = Math.max(0, actions.sleep.hours - head.progress)
+            // Keep short daytime rest compressed. Ease into the night over the first few minutes.
+            const ramp = isNight(state.hours) ? 1 - Math.exp(-head.progress * 10) : 1
+            const peak = 24 + 6 * Math.min(1, head.progress * 2, remaining * 2)
+            rate += (peak-rate) * ramp
+          }
+        }
         const perSecond = rate * 24 / secondsPerDay
         const duration = (step - remainder) / perSecond
         if (seconds + 1e-9 < duration) { remainder += seconds * perSecond; break }
         seconds -= duration
         remainder = 0
         const moving = this.moving
+        const night = isNight(state.hours)
         tick(state, heroPath, guestPath, manualPath, roomWalk, notify, activity, indoors, onFinish, onQuench)
+        if (head?.sleepStart && ((night && !isNight(state.hours)) || !undisturbed(state))) head.sleepStart.normal = true
         if ((moving || head) && !this.moving && !state.hero.queue.length) {
           activity.walking = false
           activity.working = undefined
@@ -275,7 +316,7 @@ export function createLoop(notify: Notice, onFinish: (action: ActionKey) => void
 }
 
 function tick(state: GameState, heroPath: WorkMovement, guestPath: Movement, manualPath: Point[], roomWalk: RoomWalk, notify: Notice,
-  activity: Activity, indoors: boolean, onFinish?: (action: ActionKey) => void, onQuench?: () => void) {
+  activity: Activity, indoors: boolean, onFinish?: (action: ActionKey, previous:GameState['stock']) => void, onQuench?: () => void) {
   const previousTime = state.hours
   const previousHour = Math.floor(previousTime % 24)
   const wasNight = isNight(state.hours)
@@ -301,6 +342,7 @@ function tick(state: GameState, heroPath: WorkMovement, guestPath: Movement, man
       if ('lost' in encounter) writeChronicle(state,
         `${wildlifeEvents[encounter.kind].title}, втрачено ${livestockOffers[encounter.lost].resident.toLowerCase()}.`)
     }
+    if (state.hours === firstSpring) writeChronicle(state, 'Зі стріхи закапало. Перезимували на схилі, а нині знову чуємо потічок.', state.hours, 'winter')
     if (currentHour === 0 && seasonAt(previousTime) !== seasonAt(state.hours)) regrowForest(state)
     if (currentHour === 8) updateCommunity(state, notify)
     updateSurvival(state, currentHour, notify)
@@ -378,7 +420,7 @@ function tick(state: GameState, heroPath: WorkMovement, guestPath: Movement, man
       activity.working = job.action
       const usingAxe = axeWork.includes(job.action) || ['walls', 'roof', 'rafters', 'upgradeHouse', 'fortress'].includes(job.action)
       const trained = usingAxe || Object.hasOwn(construction, job.action)
-      const pace = trained ? rankPace(state.dynasty.heroPractice) *
+      const pace = onTrail(job.target) ? 1 / travelKit(state).duration : trained ? rankPace(state.dynasty.heroPractice) *
         heroTraits.reduce((rate, trait) => rate * traits[trait].pace, 1) : 1
       job.progress += step * cookingPace(state, job.target, job.action) * skillPace(state.dynasty.skills, job.action) * pace * (usingAxe ? toolRates[state.survival.toolQuality] : 1)
       if (job.progress + 1e-8 >= actions[job.action].hours) {
@@ -394,7 +436,13 @@ function tick(state: GameState, heroPath: WorkMovement, guestPath: Movement, man
             notify('Сокира затупилася. Для гостріння потрібні колода й камінь.')
           }
         }
-        onFinish?.(job.action)
+        // Count completed player actions, including those done out of order.
+        if (job.action === 'fuel') state.firstSteps |= 1
+        if (job.action === 'drawWater') state.firstSteps |= 2
+        if (job.action === 'chop' || job.action === 'chopGrove') state.firstSteps |= 4
+        if (job.action.startsWith('cook') || job.action === 'bake') state.firstSteps |= 8
+        if (job.action === 'kuren' || job.action === 'roof') state.firstSteps = 31
+        onFinish?.(job.action,previousStock)
         const gathered = (Object.keys(goods) as Good[]).filter(key => state.stock[key] > previousStock[key])
           .map(key => `+${state.stock[key] - previousStock[key]} ${goods[key]}`).join(', ')
         hero.queue.shift()
@@ -412,7 +460,7 @@ function tick(state: GameState, heroPath: WorkMovement, guestPath: Movement, man
 
   const inRoom = !heroAway && (job ? isInteriorTarget(job.target) || job.target === 'furnish' ||
     (job.target === 'cabin' && sleeping) || (indoors && job.target === 'bag') : indoors)
-  const nearFire = !heroAway && !inRoom && distance(hero.position, fire) < 1.65 && state.fireHours > 0
+  const nearFire = !heroAway && !inRoom && !(job && onTrail(job.target)) && distance(hero.position, fire) < 1.65 && state.fireHours > 0
   const nearStove = inRoom && state.stoveHours > 0 && hasInterior(state.plots.cabin.stage)
   const { needs } = hero
   const labor = activity.working && resumable(activity.working)

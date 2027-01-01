@@ -2,12 +2,12 @@ import type { ActionKey } from '../systems/actions'
 import { construction } from '../systems/construction'
 import { random, Synth } from './synth'
 
-export type Effect = 'axe' | 'fall' | 'step' | 'hammer' | 'stone' | 'saw' | 'water' | 'paper' | 'coins' | 'feast'
+export type Effect = 'axe' | 'fall' | 'step' | 'hammer' | 'stone' | 'saw' | 'water' | 'paper' | 'coins' | 'feast' | 'built' | 'horn'
 
 export function workEffect(action: ActionKey, stroke: number): Effect | undefined {
   switch (action) {
     case 'chop': case 'chopGrove': case 'uproot': return 'axe'
-    case 'clear': case 'gatherStone': case 'honeAxe': return 'stone'
+    case 'till': case 'clear': case 'gatherStone': case 'honeAxe': return 'stone'
     case 'drawWater': return 'water'
     case 'sawBoards': return 'saw'
     case 'makeTools': case 'forgeAxe': return 'hammer'
@@ -63,6 +63,13 @@ export function sound(s: Synth, effect: Effect) {
     case 'coins':
       s.tone(bus, 1180, .32, .054)
       s.tone(bus, 1574, .23, .039, { delay: .065 })
+      break
+    case 'built':
+      for (const ratio of [1, 1.25, 1.5]) s.tone(bus, 196*ratio, .94, .054, { attack:.055, partials:[.23,.06] })
+      break
+    case 'horn':
+      s.tone(bus, 146.8, 2.3, .085, { attack:.32, hold:.39, end:147.6, partials:[.68,.4,.19,.08], pan:-.23 })
+      s.tone(bus, 146.8, 2.1, .028, { delay:.45, attack:.42, partials:[.54,.19], pan:.35 })
       break
     case 'feast':
       s.burst(bus, 290, .42, .22, { attack: .06, hold: .22 })

@@ -56,6 +56,8 @@ try {
       s.hours+=24
       return s
     })
+    await click('[data-begin]')
+    await click('[data-random-name]')
     await click('[data-names] button[type=submit]')
     const load = async s => {
       await loc('[data-import-file]').setInputFiles({name:'farm.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(s))})

@@ -14,6 +14,8 @@ import type { Weather } from './weather'
 export type { Effect }
 
 interface AudioFrame {
+  title?: boolean
+  impact?: boolean
   indoors: boolean
   weather: Weather
   storm?: Storm
@@ -133,6 +135,7 @@ export class GameAudio {
     this.season = actual
     if (state.settings.muted) return
     this.ambience?.update(state, indoors, weather, hour, season, camera, frame.storm)
+    if (frame.title) return
     if (state.settings.musicVolume) {
       if (transition) this.score.call(s)
       const festive = now < this.danceUntil || openMarket(state, 'fair') || state.family.celebrationUntil > state.hours
@@ -143,7 +146,7 @@ export class GameAudio {
       this.nextMove = now + .31
       sound(s, 'step')
     }
-    if (working && now >= this.nextWork) {
+    if (working && (frame.impact === undefined || working === 'drawWater' ? now >= this.nextWork : frame.impact)) {
       const effect = workEffect(working, this.stroke++)
       this.nextWork = now + (effect === 'water' ? 1.35 : random(.61, .79))
       if (effect) sound(s, effect)

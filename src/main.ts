@@ -15,28 +15,28 @@ import { blocked, harvestYield, siteActions, sitePosition, sites, type ActionKey
 import { gateOpen } from './systems/animals'
 import { construction, hasInterior } from './systems/construction'
 import { interiorTargetAvailable, isInteriorTarget, toggleLoom } from './systems/interior'
-import { away, barter, buyAnimal, departForFair, inviteMerchant, offersAt, openMarket, trade } from './systems/market'
+import { away, barter, buyAnimal, departForFair, inviteMerchant, offersAt, openMarket, trade, tradeLot } from './systems/market'
 import { answerElder, debugElderVisit } from './systems/elder'
 import { answerEvent, previewFeast } from './systems/community'
 import { answerGuest } from './systems/visitor'
 import { succeed } from './systems/dynasty'
 import { Hud } from './ui/hud'
-import { defaultYardSlots, elderPlace, guestPlace, merchantPlace, forest, home, isYardProp, meadow, type Point, type YardProp } from './world/map'
+import { type BuildingId, defaultYardSlots, elderPlace, guestPlace, merchantPlace, forest, home, isYardProp, meadow, type Point, type YardProp } from './world/map'
 
 async function start(root: HTMLElement) {
   const splash = document.querySelector<HTMLElement>('#splash')
   const progress = (value: number) => { if (splash) splash.querySelector('progress')!.value = value }
   await connectTelegram()
-  await restoreSaves()
+  const initialSlot = await restoreSaves()
   progress(20)
   let state = newGame()
   let hasGame = false
   let startupNotice: string | undefined
   try {
-    const saved = load('auto')
+    const saved = load(initialSlot)
     if (saved) {
       state = saved
-      hasGame = true
+      hasGame = initialSlot === 'auto'
     }
   }
   catch { startupNotice = 'Не вдалося відкрити автозбереження. За потреби завантажте місце або файл JSON.' }
@@ -80,8 +80,14 @@ async function start(root: HTMLElement) {
   audio.visibility(clock.paused)
   for (const event of ['pointerdown', 'pointerup', 'touchend', 'keydown'])
     root.addEventListener(event, () => audio.unlock(), { passive: true, capture: true })
-  const loop = createLoop(message => hud.notify(message), action => {
-    if (Object.hasOwn(construction, action)) pulse(state.settings.vibration)
+  const loop = createLoop(message => hud.notify(message), (action,previous) => {
+    const job = state.hero.queue[0]
+    scene?.finish(job)
+    hud.loot(previous)
+    if (Object.hasOwn(construction, action)) {
+      pulse(state.settings.vibration)
+      audio.play('built')
+    }
     if (action === 'chop' || action === 'chopGrove') audio.play('fall')
   }, () => {
     if (scene) scene.storm.steam = 1.35
@@ -156,6 +162,7 @@ async function start(root: HTMLElement) {
     }
     const spot = id === 'elder' ? elderPlace : id === 'guest' ? guestPlace : id === 'merchant' ? merchantPlace
       : state.dynasty.spouse.job ? sitePosition(state, state.dynasty.spouse.job.target) : sitePosition(state, 'cabin')
+    if (id === 'elder' && state.elder.visit === 'intro') return hud.showElder()
     if (away(state, 'hero')) hud.notify('Герой у дорозі на ярмарок.')
     else loop.move(state, { x: spot.x + .8, y: spot.y + .4 }, true, show, id)
     hud.updated(state)
@@ -166,7 +173,10 @@ async function start(root: HTMLElement) {
     const reason = order(state, id, action, message => { summary = message }, meal)
     if (!reason) {
       loop.stopMoving()
-      if (state.hero.queue.length === 1 && id !== 'bag' && id !== 'furnish') interior(isInteriorTarget(id))
+      if (state.hero.queue.length === 1 && id !== 'bag' && id !== 'furnish') {
+        interior(isInteriorTarget(id))
+        if (!indoors) scene?.focusObject(id)
+      }
       hud.closePanel()
     }
     if (reason || summary) hud.notify(reason ?? summary)
@@ -179,11 +189,20 @@ async function start(root: HTMLElement) {
       const p = sitePosition(state, id)
       return Math.hypot((p.x - hero.x) * 16 / 9, p.y - hero.y)
     }
-    const nearest = Object.keys(sites).filter(id => siteActions(state, id).some(key =>
+    const nearest = Object.keys(sites).filter(id => id !== 'forest' && id !== 'meadow' && siteActions(state, id).some(key =>
       harvestYield(state, id, key)[good] && !blocked(state, id, key)
     )).sort((a, b) => distance(a) - distance(b))[0]
+    const workshops: Partial<Record<Good,BuildingId>> = {
+      flour:'mill', boards:'carpentry', tools:'forge', cheese:'dairy', budz:'dairy',
+      honey:'apiary', hay:'haystack', milk:'stable', wool:'stable', meat:'stable',
+      eggs:'coop', driedApples:'smokehouse', driedMushrooms:'smokehouse', smokedMeat:'smokehouse', kraut:'cellar',
+    }
+    const workshop = workshops[good]
     if (nearest) target(nearest, true)
+    else if (workshop && !state.buildings[workshop]) hud.plan(workshop)
+    else if (workshop) target(workshop,true)
     else if (openMarket(state, 'merchant') && offersAt(state, 'merchant').some(item => item === good)) converse('merchant')
+    else if (state.elder.endorsed && offersAt(state,'fair').some(item => item === good)) hud.showMarket('fair')
     else {
       const advice: Partial<Record<Good, string>> = {
         tiles: 'Косівські кахлі продають на ярмарку після поручительства Старого від другого року.',
@@ -194,6 +213,7 @@ async function start(root: HTMLElement) {
         boards: 'У столярні наріжте дощок.',
         tools: 'Викуйте інструменти в кузні або придбайте їх на ярмарку.',
       }
+      hud.closePanel()
       hud.notify(advice[good] ?? 'Поблизу немає готового джерела. Перевірте товари купця або ярмарку.')
     }
   }
@@ -294,7 +314,10 @@ async function start(root: HTMLElement) {
     paused: () => clock.paused,
     visualSeason: () => scene?.season ?? seasonAt(state.hours),
     moving: () => loop.moving,
-    speed: value => { setSpeed(state, value); changed() },
+    boost: () => { loop.boost(state); hud.updated(state) },
+    boosted: () => loop.boosted(state),
+    fastSleep: () => loop.fastSleep(state),
+    speed: value => { loop.normal(state); setSpeed(state, value); changed() },
     target, converse, locate,
     toggleGate,
     table() {
@@ -318,9 +341,10 @@ async function start(root: HTMLElement) {
       hud.notify('Початкові місця відновлено.')
       autosave()
     },
-    trade(source, good, deal) {
+    trade(source, good, deal, bulk) {
       const previous = state.money
-      changed(trade(state, source, good, deal, text => hud.notify(text)))
+      const notice = (message:string) => hud.notify(message)
+      changed(source === 'fair' && bulk ? tradeLot(state,good,deal,notice) : trade(state,source,good,deal,notice))
       if (state.money !== previous) audio.play('coins')
     },
     barter(source, give, take, amount) {
@@ -389,6 +413,10 @@ async function start(root: HTMLElement) {
       scene?.camera.focus(point)
     },
     interior,
+    resume() {
+      if (!hasGame) { hasGame = true; autosave() }
+    },
+    backup: slot => save(slot, state, state.hero.name),
     save(id, title) {
       try {
         save(id, state, title)
@@ -449,13 +477,15 @@ async function start(root: HTMLElement) {
     },
   }, library)
 
+  root.addEventListener('pointerdown', () => {
+    if (!hud.dialogOpen && loop.fastSleep(state)) { loop.stopFastSleep(state); changed() }
+  }, {capture:true, passive:true})
   bindBack(root, () => hud.canGoBack || swapping, () => hud.canGoBack ? hud.back() : swapMode(false))
   hud.field.addEventListener('contextmenu', event => event.preventDefault())
   window.addEventListener('storagefailure', () => hud.notify('Не вдалося записати поступ. Експортуйте файл JSON.'))
   progress(40)
   void campReady.then(() => progress(75))
   hud.updated(state)
-  if (startupNotice) hud.notify(startupNotice)
   try { scene = await Scene.create(hud.field, target, moveHero, library, seasonAt(state.hours)) }
   catch (error) {
     splash?.remove()
@@ -463,14 +493,15 @@ async function start(root: HTMLElement) {
     hud.field.innerHTML = '<p class="renderer-error parchment">Не вдалося відкрити карту. Перевірте, чи доступна текстура карти та чи підтримує браузер WebGL.</p>'
     return
   }
+  await campReady
+  hud.title(hasGame, initialSlot !== 'auto')
+  if (startupNotice) hud.notify(startupNotice)
   const view = scene
   view.camera.onPan = () => {
     if (hud.target || hud.selected) hud.closePanel()
   }
-  await campReady
   progress(100)
   splash?.remove()
-  if (!hasGame) hud.startGame(true)
   window.setTimeout(() => {
     void library.preload(pairedSprites, false)
     if (import.meta.env.PROD && 'serviceWorker' in navigator && !('Capacitor' in window)) {
@@ -508,7 +539,6 @@ async function start(root: HTMLElement) {
     }
     if (hasGame && !hud.dialogOpen) {
       if (hud.showWildlifeEncounter()) autosave()
-      else if (state.elder.visit === 'intro') hud.showElder()
       else hud.showCat()
     }
     const { weather, hour } = view.render(state, elapsed, hud.selected, hud.target, hud.eventOpen, loop.moving,
@@ -516,13 +546,13 @@ async function start(root: HTMLElement) {
     hud.positionOverlay(view, state)
     const activity = loop.activity
     if (view.axeImpact) pulse(state.settings.vibration)
-    if (hasGame) audio.update(state, {
-      indoors, storm: view.storm, season: view.season, camera: view.camera.mapCenter,
+    if (hasGame || hud.atTitle) audio.update(state, {
+      title: hud.atTitle, indoors, storm: view.storm, season: view.season, camera: view.camera.mapCenter,
       weather, hour,
-      walking: activity.walking, working: activity.working, quiet: !hud.effectiveSpeed,
+      impact:view.workImpact, walking: activity.walking, working: activity.working, quiet: !hud.effectiveSpeed,
     })
     const { age, thunderDelay } = view.storm
-    if (age >= thunderDelay && age - elapsed < thunderDelay) pulse(state.settings.vibration)
+    if (!hud.atTitle && age >= thunderDelay && age - elapsed < thunderDelay) pulse(state.settings.vibration)
     uiTime += elapsed
     if (uiTime >= .22 && (state.hours !== lastUIHour || view.season !== lastSeason)) {
       uiTime = 0

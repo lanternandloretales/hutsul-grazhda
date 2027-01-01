@@ -102,6 +102,13 @@ it('draws selection and taps above wet reflections and lightning in map coordina
   frame()
   expect(atmosphere.reflections[0].visible || atmosphere.lightning.root.visible).toBe(false)
   scene.interior(true)
+  frame(.05)
+  expect(scene.dip.alpha).toBeCloseTo(Math.SQRT1_2)
+  expect(markers.root.visible).toBe(true)
+  frame(.05)
+  expect(scene.dip.alpha).toBeCloseTo(1)
+  frame(.1)
+  expect(scene.dip.visible).toBe(false)
   expect(markers.root.visible).toBe(false)
 })
 
@@ -180,7 +187,7 @@ it('rejects water and walls without rerouting, and draws a floor ripple indoors'
   loop.stopMoving()
   state.plots.cabin.stage = 'roof'
   scene.interior(true)
-  frame()
+  frame(.2)
   const tap = (p: Point) => scene.camera.onTap(scene.room.root.toGlobal(p))
   tap({ x: 450, y: 100 })
   expect(loop.moving).toBe(false)
@@ -191,6 +198,7 @@ it('rejects water and walls without rerouting, and draws a floor ripple indoors'
   expect(loop.moving).toBe(true)
   expect(scene.feedback.drops[1].waves[0].tint).toBe(colors.walk)
   scene.interior(false)
+  frame(.2)
   expect(visible(scene.feedback.root)).toHaveLength(0)
 })
 
@@ -233,7 +241,7 @@ it('widens stove-lit windows and clears indoor hover, selection and approach mar
   frame()
   expect(windowLight.width).toBeGreaterThan(cold)
   scene.interior(true)
-  frame()
+  frame(.2)
   const { room } = scene
   const point = room.root.toGlobal({ x: 466, y: 192 })
   scene.app.stage.emit('pointermove', { global: point, pointerType: 'mouse', buttons: 0 })

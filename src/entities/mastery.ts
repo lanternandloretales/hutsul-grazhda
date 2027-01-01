@@ -36,7 +36,7 @@ export function benefit(skill: Craft, level: number) {
   }[skill]
 }
 export function craftFor(key: ActionKey): Craft | undefined {
-  if (['sleep','restBench','eat','heal','warm','fuel','drawWater'].includes(key)) return
+  if (['forestTrip','meadowTrip','sleep','restBench','eat','heal','warm','fuel','drawWater'].includes(key)) return
   if (['till','sow','sowCorn','sowVegetables','waterPlot','harvest','forage','gatherHay','pickMushrooms','pickApples','plantApple','collectHoney'].includes(key)) return 'land'
   if (['buyHen','buyGoat','buySheep','buyPig','buyCow','buyHorse','buyDog','buyRooster','buyGoose',
     'adoptCat','feedHay','milkAnimals','shearSheep','collectEggs','butcherPig'].includes(key)) return 'trade'

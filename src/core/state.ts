@@ -17,6 +17,7 @@ export const speeds: Speed[] = [0, 1, 2, 4]
 
 export interface GameState {
   version: 9
+  firstSteps: number
   camp: 'tent' | 'kurenFrame' | 'kuren' | 'packed'
   pausedWork: Pick<Order, 'target' | 'action' | 'progress'>[]
   room: { position: Point; facing: number }
@@ -79,6 +80,7 @@ export function newGame(name?: string, preferred: FamilyNames = { spouse: '', da
   const hero = startingPerson(name)
   return {
     version: 9,
+    firstSteps: 0,
     camp: 'tent',
     pausedWork: [],
     room: { position: { x: 538, y: 252 }, facing: -1 },

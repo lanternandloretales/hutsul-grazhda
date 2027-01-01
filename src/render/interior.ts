@@ -12,6 +12,7 @@ import { heroAsset, elderAsset, spouseAsset } from './variants'
 import { presence } from './presence'
 import { away } from '../systems/market'
 
+import { Steam } from './traces'
 import { Walkers } from './walker'
 import { roomWalkable, approaches, doorSlot, furnishings, type Slot } from '../world/room'
 import { colors } from './feedback'
@@ -66,6 +67,8 @@ function windows(root: Container, level: number, glow: Texture) {
 }
 
 export class InteriorView {
+  private steam: Steam
+  private kettle: Steam
   readonly root = new Container({ sortableChildren: true, visible: false })
   readonly walkers = new Walkers(true)
   private display?: Point
@@ -80,6 +83,8 @@ export class InteriorView {
   private warmth: Sprite
 
   constructor(private readonly library: SpriteLibrary, private readonly glow: Texture) {
+    this.steam = new Steam(this.root, glow)
+    this.kettle = new Steam(this.root, glow)
     this.markers = new SelectionLayer()
     this.root.addChild(this.markers.root).zIndex = 3
     this.glass = [windows(this.root, 0, glow), windows(this.root, 1, glow)]
@@ -91,7 +96,9 @@ export class InteriorView {
   private lighting(state: GameState, storm?: Storm) {
     const level = roomLevel(state) - 1
     const shell = this.pieces.get('shell')!
-    const strength = storm ? storm.peak + storm.haze * .48 : 0
+    const hour = state.hours % 24
+    const dusk = Math.min(1,Math.max(0,(Math.abs(hour - 12)-5.2)/2))
+    const strength = Math.max(dusk*.62,storm ? storm.peak + storm.haze * .48 : 0)
     const dim = Math.round(strength * 79)
     shell.tint = 0xffffff - dim * 0x010100 - Math.round(dim * .67)
     this.glass[1 - level].group.visible = false
@@ -147,6 +154,9 @@ export class InteriorView {
     const spread = tableFoods.filter(food => state.stock[food] > 0)
     const table = this.pieces.get('table')
     const [tableX, tableY] = furnishings.table
+    this.steam.draw(!!table?.visible && state.tableSet && spread.some(g => g === 'kulesha' || g === 'banosh' || g === 'bread'),
+      time,tableX,tableY - (table?.height ?? 0)*.67)
+    this.kettle.draw(!!job?.progress && job.target === 'stove' && job.action.startsWith('cook'), time, 452, 197)
     for (const [index, food] of tableFoods.entries()) {
       const position = spread.indexOf(food)
       const offset = (position - (spread.length - 1) / 2) * 13

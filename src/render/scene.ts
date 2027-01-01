@@ -1,5 +1,6 @@
 import { Application, Container, Graphics, Sprite, Texture, type WebGLRenderer } from 'pixi.js'
 import type { WalkingRoute } from '../core/game'
+import { Steam, Traces } from './traces'
 import { colors, MovementFeedback } from './feedback'
 import { actorColor, objectColor, outline, SelectionLayer } from './selection'
 import { spray } from './downpour'
@@ -10,7 +11,9 @@ import type { GameState } from '../core/state'
 import { Storm } from '../core/storm'
 import type { AtmospherePreview } from '../core/weather'
 import type { Order } from '../entities/person'
-import { boulderId, bushId, mushroomId, sitePosition, treeId } from '../systems/actions'
+import { onTrail } from '../systems/journey'
+import { walkPath } from '../world/navigation'
+import { actions, boulderId, bushId, mushroomId, sitePosition, treeId } from '../systems/actions'
 import { animalViews, gateOpen, visibleAnimals } from '../systems/animals'
 import { buildings, construction, dwelling, dwellingPhase, fenceSprites, gateOpenSprites, camps, hayCapacity, woodshedThreshold } from '../systems/construction'
 import { elderApproach, elderLodges, elderPresent } from '../systems/elder'
@@ -35,6 +38,10 @@ import { appleAsset, visitorAsset, elderAsset, heroAsset, seasonalTreeAssets, sp
 type Draw = (g: Graphics) => void
 type WorkMotion = { toward: number; lean: number; push: number }
 const emptyArt: Draw = () => undefined
+const waterSource: Draw = g => {
+  for (let i=0; i<3; i++)
+    g.ellipse(0,-5,12+i*9,4+i*3).stroke({color:0xffefbf,width:2,alpha:.95-i*.24})
+}
 const clearPlot: Draw = g => plotArt(g, 'empty', false)
 const fireScale = .6
 const stations = ['forge', 'smokehouse'] as const
@@ -209,6 +216,15 @@ export class Scene {
   private props = new Container({ sortableChildren: true })
   private eveningShadows = new Container()
   private markers: SelectionLayer
+  private traces: Traces
+  private steam: Steam
+  private dip = new Sprite({ texture:Texture.WHITE, tint:0x2e1a12, visible:false })
+  private transition?: { indoors:boolean; time:number }
+  private fall?: { tree:ObjectView; direction:number; time:number }
+  private settling?: { node:ObjectView; time:number }
+  get changing() { return !!this.transition }
+  get falling() { return !!this.fall }
+  workImpact = false
   private feedback: MovementFeedback
   private swapMarkers = new Graphics()
   private atmosphere: Atmosphere
@@ -237,6 +253,7 @@ export class Scene {
   private displayGuest?: Point
   private displayElder?: Point
   private displaySpouse?: Point
+  private trip?: { job: Order; path: Point[]; lengths:number[]; total:number }
   private workJob?: Order
   axeImpact = false
   private workTime = 0
@@ -301,10 +318,12 @@ export class Scene {
       this.water = makeTerrain(ground, this.props)
       zoneLabels(ground)
     }
-    this.world.addChild(ground, this.eveningShadows, this.casts, this.atmosphere.back, this.props, this.swapMarkers)
+    this.traces = new Traces(this.atmosphere.softLight)
+    this.world.addChild(ground, this.eveningShadows, this.casts, this.atmosphere.back, this.traces.ground, this.props, this.traces.air, this.swapMarkers)
+    this.steam = new Steam(this.traces.air, this.atmosphere.softLight)
     this.atmosphere.root.addChild(this.sprayLayer)
     // Keep the feet rings and tap waves out of the night multiply and lightning passes.
-    app.stage.addChild(this.world, this.atmosphere.root, this.markers.root, this.room.root, this.feedback.root)
+    app.stage.addChild(this.world, this.atmosphere.root, this.markers.root, this.room.root, this.feedback.root, this.dip)
     this.add('tent', tent, 105, siteRadius('tent'))
     const hearth = this.add('fire', fire, 37 * fireScale, 28 * fireScale)
     this.atmosphere.hearth.place(hearth.root.x, hearth.root.y - 9 * this.objectScale * fireScale, this.objectScale * fireScale)
@@ -366,7 +385,7 @@ export class Scene {
     })
     app.canvas.addEventListener('pointerleave', () => { this.hovered = undefined })
     this.camera.onTap = point => {
-      if (document.querySelector('dialog[open]')) return
+      if (this.changing || document.querySelector('dialog[open]')) return
       if (this.indoors) {
         const furniture = this.room.pick(point)
         const local = this.room.local(point)
@@ -444,6 +463,9 @@ export class Scene {
   }
 
   reset(state: GameState) {
+    this.traces.reset()
+    this.fall = this.settling = this.transition = undefined
+    this.dip.visible = false
     this.walkers.reset()
     this.room.walkers.reset()
     this.displayHero = this.displayMerchant = this.displayGuest = this.displaySpouse = this.displayElder = undefined
@@ -451,6 +473,7 @@ export class Scene {
     this.hovered = undefined
     this.storm.reset()
     this.time = this.animalTime = this.workTime = 0
+    this.trip = undefined
     this.workJob = undefined
     this.workMotion(undefined, 0)
     for (const node of this.nodes.values()) {
@@ -466,6 +489,21 @@ export class Scene {
   }
 
   interior(indoors: boolean) {
+    if (indoors === (this.transition?.indoors ?? this.indoors)) return
+    this.transition = { indoors, time:0 }
+    this.camera.cancelGesture()
+  }
+
+  private fade(dt:number) {
+    const change = this.transition
+    if (!change) return
+    change.time += dt
+    this.dip.visible = change.time < .2
+    this.dip.setSize(this.app.screen.width, this.app.screen.height)
+    this.dip.alpha = Math.sin(Math.PI*Math.min(1,change.time/.2))
+    if (change.time < .1) return
+    if (change.time >= .2) this.transition = undefined
+    const { indoors } = change
     if (this.indoors !== indoors) {
       this.camera.cancelGesture()
       this.feedback.reset()
@@ -477,9 +515,58 @@ export class Scene {
     this.world.visible = this.atmosphere.root.visible = this.markers.root.visible = !indoors
   }
 
+  finish(job:Order) {
+    const node = this.nodes.get(job.target)
+    if (!node || this.indoors) return
+    const { x,y } = node.root
+    if (job.action === 'chop' || job.action === 'chopGrove') {
+      const reach = node.height * node.worldScale
+      let left = 0, right = 0
+      for (const other of this.nodes.values()) {
+        if (other === node || !other.root.visible || Math.abs(other.root.y-y) > 65) continue
+        const dx = other.root.x-x
+        if (Math.abs(dx) > reach) continue
+        const weight = other === this.hero ? 10 : 1
+        if (dx < 0) left += weight
+        else right += weight
+      }
+      this.fall = { tree:node, direction:left > right ? 1 : -1, time:0 }
+    } else if (Object.hasOwn(construction, job.action)) {
+      this.settling = {node,time:0}
+      this.traces.burst(x,y)
+    }
+  }
+
+  private animateFinish(dt:number) {
+    const fall = this.fall
+    if (fall) {
+      const { tree, direction } = fall
+      const t = (fall.time += dt) / .42
+      tree.offset.rotation = t < 1 ? direction * 1.52 * t*t : 0
+      if (t >= 1) {
+        this.traces.burst(tree.root.x + direction*tree.height*tree.worldScale*.58,tree.root.y)
+        this.fall = undefined
+      }
+    }
+    const settle = this.settling
+    if (settle) {
+      const t = (settle.time += dt) / .46
+      const compression = t < 1 ? .14 * Math.sin(t*11) * (1-t)**2 : 0
+      settle.node.offset.scale.set(1 + compression*.5, 1 - compression)
+      if (t >= 1) this.settling = undefined
+    }
+  }
+
   focusObject(id: string) {
     const node = this.nodes.get(id)
     if (node) this.camera.glideTo(node.root.position)
+  }
+
+  heroAnchor() {
+    const room = this.room.root
+    if (this.indoors && this.room.feet) return { x:room.x + this.room.feet.x*room.scale.x, y:room.y + (this.room.feet.y-80)*room.scale.y }
+    const hero = this.screenBounds('hero')
+    return hero ? {x:hero.x,y:hero.top} : {x:this.app.screen.width/2,y:140}
   }
 
   screenBounds(id: string) {
@@ -499,7 +586,10 @@ export class Scene {
 
   render(state: GameState, dt: number, selected: boolean, target: string | undefined, eventOpen: boolean, moving: boolean,
     preview: AtmospherePreview, speed: GameState['speed'], route?: WalkingRoute, conversation?: string) {
-    this.axeImpact = false
+    const wasInside = this.indoors
+    this.fade(dt)
+    if (wasInside !== this.indoors) route = undefined
+    this.workImpact = this.axeImpact = false
     this.time += dt
     const screen = this.app.screen
     const requested = preview.season ?? seasonAt(state.hours)
@@ -513,6 +603,10 @@ export class Scene {
     this.season = this.slope?.season ?? requested
     const people = this.people = presence(state, preview, this.season)
     this.storm.update(dt, state.hours, people.storm, preview.weather === 'storm')
+    this.traces.snow = this.season === 'Зима'
+    this.traces.wet = people.weather === 'storm' || people.weather === 'rain'
+    this.animateFinish(dt)
+    this.traces.update(dt)
     if (this.indoors) {
       this.room.render(state, screen.width, screen.height, target, eventOpen, speed ? dt : 0, moving || !!route, people, this.storm,
         this.time, this.hovered, selected, route?.target, conversation)
@@ -566,7 +660,9 @@ export class Scene {
     const work = !moving && !route && !!job && job.progress > 0 && usesWorkSprite(job.action) ? job : undefined
     const motion = this.workMotion(work, speed ? dt : 0)
     const heroSprite = heroAsset(state, 'full', eventOpen && !work, this.season)
-    if (this.hero.root.visible) this.displayHero = this.animatePerson(this.hero, this.displayHero, state.hero.position, dt,
+    const position = job && onTrail(job.target) ? this.tripPosition(state,job) : state.hero.position
+    if (this.trip && this.trip.job !== job) this.trip = undefined
+    if (this.hero.root.visible) this.displayHero = this.animatePerson(this.hero, this.displayHero, position, dt,
       heroSprite, motion, route?.path[0])
     this.spouse.root.visible = people.spouse === 'yard'
     if (this.spouse.root.visible) {
@@ -626,6 +722,29 @@ export class Scene {
     return people
   }
 
+  // A round trip uses the existing path finder once. Job progress determines the
+  // position on both legs, including when resuming a save on the return journey.
+  private tripPosition(state:GameState, job:Order): Point {
+    if (job !== this.trip?.job) {
+      const origin = state.hero.position
+      const path = [origin,...walkPath(state,sitePosition(state,job.target),true,'approach')]
+      const lengths = [0]
+      for (let i=1; i<path.length; i++)
+        lengths.push(lengths[i-1]+Math.hypot(path[i].x-path[i-1].x,path[i].y-path[i-1].y))
+      this.trip = { job,path,lengths,total:lengths[lengths.length-1] }
+    }
+    const {path,lengths,total} = this.trip
+    const t = job.progress/actions[job.action].hours
+    const distance = total*Math.min(1,t/.42,(1-t)/.42)
+    for (let i=1; i<lengths.length; i++) {
+      if (lengths[i] < distance) continue
+      const fraction = (distance-lengths[i-1]) / (lengths[i]-lengths[i-1] || 1)
+      const a = path[i-1], b = path[i]
+      return { x:a.x+(b.x-a.x)*fraction, y:a.y+(b.y-a.y)*fraction }
+    }
+    return path[path.length-1]
+  }
+
   private faceCamp(view: ObjectView) {
     view.direction = facing(view.direction, this.toWorld(fire).x - view.root.x)
     view.offset.scale.x = view.native * view.direction * Math.abs(view.offset.scale.x)
@@ -640,7 +759,7 @@ export class Scene {
     for (const [index, stage] of state.trees.entries()) {
       const node = this.nodes.get(treeId(index))!
       node.root.visible = stage !== 'cleared'
-      if (!node.root.visible) continue
+      if (!node.root.visible || node === this.fall?.tree) continue
       node.matureTree = stage === 'tree'
       node.height = node.matureTree ? 236 + index % 5 * 11 : 18
       node.width = node.matureTree ? 39 : 15
@@ -667,6 +786,7 @@ export class Scene {
     else if (orchardNode.root.visible) orchardNode.draw('empty', clearPlot)
     for (const plot of plots) {
       const node = this.nodes.get(plot.id)!
+      if (node === this.fall?.tree) continue
       const { stage, readyAt } = state.plots[plot.id]
       node.matureTree = stage === 'tree'
       node.height = node.matureTree ? 248 : stage === 'fortress' ? 225 : dwellingPhase(stage) ? 236 : stage === 'stump' ? 18 : stage === 'rocks' ? 27 : 54
@@ -684,10 +804,11 @@ export class Scene {
       const level = state.buildings[id]
       const node = this.nodes.get(id)!
       if (isYardProp(id)) node.place(this.toWorld(sitePosition(state, id)))
-      node.root.visible = level > 0 || target === id || state.pausedWork.some(job => job.target === id) || state.hero.queue[0]?.target === id
+      node.root.visible = level > 0 || id === 'bridge' || target === id || state.pausedWork.some(job => job.target === id) || state.hero.queue[0]?.target === id
       const phase = buildings[id].phases[level - 1]
       if (!phase) {
-        node.draw('empty', clearPlot)
+        if (id === 'bridge') node.draw('water',waterSource)
+        else node.draw('empty', clearPlot)
         continue
       }
       let sprite = phase.sprite
@@ -856,6 +977,7 @@ export class Scene {
     }
     const horizontal = this.toWorld(waypoint ?? goal).x - startX
     const walkCycle = walking && !work
+    this.traces.step(view.id,view.root,walkCycle)
     view.direction = work ? work.toward : facing(view.direction || view.native, horizontal)
     const direction = view.direction * view.native
     view.offset.x = work ? work.push * work.toward / (this.camera.scale * view.worldScale) : 0
@@ -868,7 +990,7 @@ export class Scene {
 
   private workMotion(job: Order | undefined, dt: number): WorkMotion | undefined {
     this.atmosphere.impact(-1)
-    if (this.shaking) this.shaking.offset.rotation = 0
+    if (this.shaking && this.shaking !== this.fall?.tree) this.shaking.offset.rotation = 0
     this.shaking = undefined
     if (this.workJob !== job) this.workTime = 0
     this.workJob = job
@@ -881,10 +1003,12 @@ export class Scene {
     const strike = Math.sin(phase * Math.PI * 2)
     const chopping = job.action === 'chop' || job.action === 'chopGrove'
     const woodwork = chopping || job.action === 'uproot' || job.action === 'sawBoards'
-    const masonry = job.action === 'clear' || job.action === 'gatherStone' || job.action === 'repairSite' ||
+    const masonry = job.action === 'till' || job.action === 'clear' || job.action === 'gatherStone' || job.action === 'repairSite' ||
       job.action === 'makeTools' || job.action === 'honeAxe' || job.action === 'forgeAxe' || Object.hasOwn(construction, job.action)
     const impact = (phase - .25) * .62
-    this.axeImpact = (chopping || job.action === 'uproot') && impact >= 0 && impact < dt
+    this.workImpact = (woodwork || masonry) && impact >= 0 && impact < dt
+    this.axeImpact = (chopping || job.action === 'uproot') && this.workImpact
+    if (chopping && this.workImpact) this.traces.burst(target.root.x, target.root.y + target.top * target.worldScale * .58, true)
     if ((woodwork || masonry) && impact >= 0 && impact < .32) {
       if (chopping && impact < .15) {
         target.offset.rotation = toward * Math.cos(impact * 52) * (1 - impact / .15) * .021
@@ -928,6 +1052,8 @@ export class Scene {
     const time = this.time
     const burning = campfireLit(state)
     const hearth = this.nodes.get('fire')!.root
+    const job = state.hero.queue[0]
+    this.steam.draw(!!job?.progress && job.target === 'fire' && job.action.startsWith('cook'), time, hearth.x, hearth.y - 23)
     const fx = this.world.x + hearth.x * this.camera.scale, fy = this.world.y + hearth.y * this.camera.scale
     this.sparks.visible = this.flames.visible = burning && fx > -100 && fx < width + 100 && fy > -100 && fy < height + 200
     if (this.flames.visible) {

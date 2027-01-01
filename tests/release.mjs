@@ -8,7 +8,7 @@ const { launchGameBrowser }=await import('./headless.mjs')
 import { createServer } from 'vite'
 
 const reference = JSON.parse(readFileSync("qa/release/before/metrics.json","utf8"))
-const dir = 'qa/release9'
+const dir = 'node_modules/release10'
 mkdirSync(dir,{recursive:true})
 const server = await (await createServer({server:{host:'127.0.0.1',port:5196,hmr:false},plugins:[{
   name:'qa-only', enforce:'pre',

@@ -357,7 +357,7 @@ export class Atmosphere {
   }
 
   impact(age: number, x = 0, y = 0, toward = 1, wood = false) {
-    const count = age >= 0 && age < 1 ? this.budget.count(this.debris.length) : 0
+    const count = age >= 0 && age < 1 ? wood ? Math.max(3,this.budget.count(5)) : this.budget.count(this.debris.length) : 0
     for (let i = 0; i < this.debris.length; i++) {
       const { sprite, seed } = this.debris[i]
       sprite.visible = i < count

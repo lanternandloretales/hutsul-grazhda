@@ -42,7 +42,7 @@ export function finish(state: GameState, id: string, key: ActionKey, meal?: Meal
   if (plot && dwellingPhase(key)) {
     plot.stage = key
     if (key === 'fortress') state.houseLevel = 2
-    writeChronicle(state, key === 'fortress' ? 'Двір замкнули. Постала гуцульська ґражда.' : `${dwelling[key].label}.`)
+    writeChronicle(state, key === 'fortress' ? 'Двір замкнули. Постала гуцульська ґражда.' : `${dwelling[key].label}.`, state.hours, key === 'roof' || key === 'fortress' ? key : undefined)
     return
   }
   if (isFurnishingAction(key)) {
@@ -147,7 +147,7 @@ export function finish(state: GameState, id: string, key: ActionKey, meal?: Meal
     case 'feedHay': delete state.survival.feedDue; state.survival.unfed = false; return 'Худобу нагодовано сіном.'
     case 'upgradeHouse':
       state.houseLevel = 2
-      writeChronicle(state, 'Родина розбудувала хату.')
+      writeChronicle(state, 'Родина розбудувала хату. На новій підлозі ще пахне смолою.', state.hours, 'room')
       break
     case 'stoveWhitewash': case 'stoveTileBand': case 'stoveFullTile': {
       const old = stoveBenefit(state)

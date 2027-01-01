@@ -19,7 +19,7 @@ try {
     }
   })
   await page.goto(server.resolvedUrls.local[0])
-  const hero = page.locator('[name=hero]')
+  const hero = page.locator('[data-begin]')
   await hero.waitFor()
   assert.equal(await page.evaluate(() => !!window.gameAudio), false)
   await hero.tap()

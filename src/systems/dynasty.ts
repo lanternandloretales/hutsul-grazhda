@@ -57,7 +57,7 @@ export function marry(state: GameState, name: string) {
   state.furnishings.pokut = 1
   state.furnishings.rug = 1
   queueEvent(state, 'wedding', `wedding-${state.dynasty.generation}`)
-  writeChronicle(state, `Весілля — ${state.hero.name} і ${name}.`)
+  writeChronicle(state, `Весілля — ${state.hero.name} і ${name}.`, state.hours, state.dynasty.generation === 1 ? 'wedding' : undefined)
   return true
 }
 
@@ -66,7 +66,7 @@ export function birth(state: GameState, kind: ChildKind, name: string) {
   state.family.children.push({ name, kind, bornAt: state.hours })
   state.dynasty.children.push(newDescendant(state.dynasty.generation))
   queueEvent(state, 'christening', `child-${state.family.children.length}`)
-  writeChronicle(state, `${kind === 'daughter' ? 'Народилася донька' : 'Народився син'} — ${name}.`)
+  writeChronicle(state, `${kind === 'daughter' ? 'Народилася донька' : 'Народився син'} — ${name}.`, state.hours, state.family.children.length === 1 ? 'child' : undefined)
   return true
 }
 

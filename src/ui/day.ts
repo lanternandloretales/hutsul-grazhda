@@ -1,12 +1,29 @@
 import type { GameState } from '../core/state'
 import { seasonAt } from '../core/calendar'
-import { gardenIds } from '../world/map'
+import { gardenIds, groveIndices } from '../world/map'
 import { blocked, food, siteActions, type ActionKey } from '../systems/actions'
 import { isFresh, serving } from '../systems/hearth'
 import { hasInterior, nextBuildingHint, dwellingPhase, dwelling } from '../systems/construction'
 import { elderPresent } from '../systems/elder'
 import { damageAt, heatingHours, winterWarnings } from '../systems/survival'
 import { berryYield } from '../systems/garden'
+
+export function firstStep(s: GameState) {
+  if (s.firstSteps === 31 || s.camp === 'kuren' || s.camp === 'packed' || hasInterior(s.plots.cabin.stage)) return
+  const tree = s.trees.findIndex((stage, i) => stage === 'tree' && !groveIndices.includes(i))
+  if (!(s.firstSteps & 1) && s.stock.wood) return { step:1, id:'fire', action:'fuel', text:'Підкиньте поліно у ватру' }
+  if (!(s.firstSteps & 2)) return { step:2, id:'bridge', action:'drawWater', text:'Наберіть води з потічка' }
+  if (tree >= 0 && (!(s.firstSteps & 4) || s.stock.wood < (s.camp === 'tent' ? 4 : 2)))
+    return { step:3, id:'tree-' + tree, action:'chop', text:'Зрубайте дерево на курінь' }
+  if (!(s.firstSteps & 8)) {
+    if (!s.fireHours) return { step:4, id:'fire', action:'fuel', text:'Розпаліть ватру для обіду' }
+    if (!s.stock.water) return { step:4, id:'bridge', action:'drawWater', text:'Долийте води до казанка' }
+    if (s.stock.flour < 2 && !s.stock.herbs) return { step:4, id:'bush-' + Math.max(0,s.bushes.findIndex(t => t <= s.hours)), action:'forage', text:'Зберіть трави для чаю' }
+    return { step:4, id:'fire', action:s.stock.flour >= 2 ? 'cookKulesha' : 'cookTea', text:'Зваріть кулешу або чай' }
+  }
+  return s.camp === 'tent' ? { step:5, id:'tent', action:'kurenFrame', text:'Поставте каркас куреня' }
+    : { step:5, id:'tent', action:'kuren', text:'Укрийте курінь до ночі' }
+}
 
 export function readyBeds(s: GameState) {
   return gardenIds.filter(id => s.plots[id].stage === 'sown' && s.plots[id].readyAt <= s.hours &&

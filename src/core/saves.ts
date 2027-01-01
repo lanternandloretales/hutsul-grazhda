@@ -16,7 +16,7 @@ import { wildlifeEvents, type WildlifeEventId } from '../systems/wildlife'
 import { communityEvents, eventOptions, eventTitle } from '../systems/community'
 import { elderHomes, elderVisits } from '../systems/elder'
 import { perishableGoods, repairableSites } from '../systems/survival'
-import { chronicleLimit, writeChronicle } from './chronicle'
+import { chapters, type Chapter, chronicleLimit, writeChronicle } from './chronicle'
 
 export type SaveId = 'auto' | 1 | 2 | 3
 export const saveIds: SaveId[] = ['auto', 1, 2, 3]
@@ -116,6 +116,7 @@ function decodeStepFour(state: GameState, input: Record<string, unknown>) {
     const arrivesAt = Math.round(number(trip.arrivesAt, 0, state.hours + 24 + 1e-8) * 60) / 60
     const returnsAt = Math.round(number(trip.returnsAt, arrivesAt - 1e-8, arrivesAt + 24 + 1e-8) * 60) / 60
     if (returnsAt > state.hours) state.market.trip = { traveler, arrivesAt, returnsAt,
+      load: trip.load === undefined ? undefined : number(trip.load,1,4,true),
       errand: trip.errand === undefined ? undefined : choice(trip.errand, Object.keys(errands) as Errand[]) }
   }
 }
@@ -197,7 +198,8 @@ function decodeStepFive(state: GameState, input: Record<string, unknown>) {
   state.chronicle = list(input.chronicle, chronicleLimit).map(value => {
     const entry = record(value)
     if (typeof entry.text !== 'string' || entry.text.length < 1 || entry.text.length > 1000) throw invalid()
-    return { at: number(entry.at, 0, state.hours), text: entry.text }
+    const line = { at: number(entry.at, 0, state.hours), text: entry.text }
+    return entry.chapter === undefined ? line : { ...line, chapter:choice(entry.chapter, Object.keys(chapters) as Chapter[]) }
   })
   const survival = { ...state.survival, ...record(input.survival ?? {}) }
   const damage = record(survival.damage)
@@ -339,6 +341,7 @@ function decodeState(input: Record<string, unknown>): GameState {
     if (action === 'sleep' && job.sleepStart) {
       const start = record(job.sleepStart)
       order.sleepStart = { rest: number(start.rest, 0, 100), warmth: number(start.warmth, 0, 100) }
+      if (start.normal !== undefined && flag(start.normal)) order.sleepStart.normal = true
     }
     return [order]
   })
@@ -467,6 +470,8 @@ function decodeState(input: Record<string, unknown>): GameState {
   }
   if (stepFive) decodeStepFive(state, input)
   else migrateChronicle(state)
+  // The opening guide only belongs to games started with it.
+  state.firstSteps = input.firstSteps === undefined ? 31 : number(input.firstSteps, 0, 31, true)
   return state
 }
 
@@ -478,6 +483,9 @@ export async function restoreSaves() {
     return number(input.savedAt ?? 0, 0, Number.MAX_SAFE_INTEGER, true)
   })))
   lastWrite = Math.max(lastWrite, ...dates)
+  // A valid autosave always wins. Otherwise offer the most recent playable manual slot.
+  return dates[0] >= 0 || dates.every(date => date < 0)
+    ? 'auto' : saveIds[dates.indexOf(Math.max(...dates))]
 }
 
 export function save(id: SaveId, state: GameState, title = '') {
@@ -505,6 +513,8 @@ export function migrateAutosave() {
   }
   localStorage.setItem(marker, '1')
 }
+
+export const freeSlot = () => saveIds.find(id => id !== 'auto' && read(key(id)) === null)
 
 export function slotInfo(id: SaveId) {
   try {

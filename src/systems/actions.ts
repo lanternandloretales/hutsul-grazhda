@@ -1,6 +1,8 @@
 import type { GameState } from '../core/state'
 import { porciniSeasonAt, seasonAt } from '../core/calendar'
 import { quantity } from '../core/uk'
+import { travelKit } from './journey'
+import { forest, meadow } from '../world/map'
 import { berryYield, recentRain } from './garden'
 import { fireRecipes, freshMeals, fromOven, isFresh, woodCapacity } from './hearth'
 import { peakStorm, stormProgress } from '../core/weather'
@@ -13,6 +15,8 @@ import { furnishingActions, furnishingPlans, houseActions, interiorTargetAvailab
 import { damageAt, hayPerDay } from './survival'
 
 export const actions = {
+  forestTrip: { name:'По лісове дерево', hours:6 },
+  meadowTrip: { name:'По полонинські трави', hours:4 },
   chop: { name: 'Зрубати дерево', hours: 1.5 },
   chopGrove: { name: 'Вирубати березовий гай', hours: 7 },
   packTent: { name: 'Розібрати прихисток і згорнути намет', hours: 2 },
@@ -93,6 +97,8 @@ export function harvestYield(state: GameState, id: string, action: ActionKey): S
   const bonus = state.family.spouseType === 'polissia' ? 1 : 0
   const steppe = state.family.spouseType === 'steppe' ? 1 : 0
   switch (action) {
+    case 'forestTrip': return { wood:Math.min(woodCapacity(state)-state.stock.wood, 5 + travelKit(state).load*2) }
+    case 'meadowTrip': return { herbs:2 + travelKit(state).load, hay:Math.min(hayCapacity-state.stock.hay, 3 + travelKit(state).load*2) }
     case 'packTent': return { tent: 1 }
     case 'chopGrove': return { wood: 20 }
     case 'cookKulesha': return { kulesha: 2 }
@@ -138,7 +144,7 @@ export const bushId = (index: number) => `bush-${index}`
 export const boulderId = (index: number) => `boulder-${index}`
 export const mushroomId = (index: number) => `mushroom-${index}`
 export const sites = Object.fromEntries<Point>([
-  ['tent', tent], ['fire', fire], ['guest', guestPlace], ['bag', home], ['orchard', orchard], ['furnish', plots[0]],
+  ['forest', forest], ['meadow', meadow], ['tent', tent], ['fire', fire], ['guest', guestPlace], ['bag', home], ['orchard', orchard], ['furnish', plots[0]],
   ...Object.entries(buildingSites),
   ...plots.map(plot => [plot.id, plot] as const),
   ...Object.keys(interiorTargets).map(id => [id, plots[0]] as const),
@@ -167,6 +173,8 @@ export function exposedAtNight(state: GameState, id: string, action: ActionKey) 
 }
 
 export function siteActions(state: GameState, id: string): ActionKey[] {
+  if (id === 'forest') return ['forestTrip']
+  if (id === 'meadow') return ['meadowTrip']
   if (id === 'furnish') return furnishingActions(state)
   if (isInteriorTarget(id)) {
     if (!interiorTargetAvailable(state, id)) return []
@@ -265,6 +273,8 @@ export const resumable = (key: ActionKey) => Object.hasOwn(construction, key) ||
 export const healAmount = (state: GameState) => Math.min(22, 100 - state.hero.needs.health)
 
 export function blocked(state: GameState, id: string, key: ActionKey, meal?: Meal, worker = false): string | undefined {
+  if (key === 'forestTrip' && state.stock.wood >= woodCapacity(state)) return 'У стосі більше немає місця.'
+  if (key === 'meadowTrip' && seasonAt(state.hours) === 'Зима') return 'Полонину вкрив сніг. Трави підуть навесні.'
   if (key === 'pickMushrooms' && !porciniSeasonAt(state.hours)) return 'Білі гриби ростуть з травня до кінця листопада.'
   if (['chop','chopGrove','uproot','gatherBrush'].includes(key) && state.stock.wood + (harvestYield(state,id,key).wood ?? 0) > woodCapacity(state)) return 'У стосі замало місця. Використайте частину дерева.'
   const lock = Object.hasOwn(construction, key) ? constructionLock(state, key as BuildAction)

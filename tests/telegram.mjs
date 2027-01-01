@@ -3,7 +3,7 @@ import { mkdirSync } from 'node:fs'
 import { createServer } from 'vite'
 import { launchGameBrowser } from './headless.mjs'
 
-mkdirSync('qa/release9',{recursive:true})
+mkdirSync('node_modules/release10',{recursive:true})
 const server = await (await createServer({ server:{ host:'127.0.0.1', port:5198, hmr:false }, plugins:[{
   name:'telegram-fixtures', enforce:'pre',
   transform(src,id) {
@@ -41,7 +41,7 @@ try {
   })
   const shot = async name=>{
     await page.waitForFunction(()=>[...document.querySelectorAll('img[data-art]')].every(i=>!i.getClientRects().length || i.naturalWidth))
-    await page.screenshot({path:'qa/release9/telegram-'+name+'.jpg',quality:94})
+    await page.screenshot({path:'node_modules/release10/telegram-'+name+'.jpg',quality:94})
   }
   const tap = selector => page.locator(selector).tap()
   const back = async () => {

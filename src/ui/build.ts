@@ -24,29 +24,35 @@ const descriptions: Record<BuildingId, [number, string]> = {
   apiary: [2,'Бджоли принесуть мед за дві доби.'],
   forge: [2,'Тут кують інструменти та міцнішу сокиру.'],
   chopping: [2,'На колоді можна нагострити сокиру.'],
-  cart: [2,'Віз знадобиться для торгу.'],
+  cart: [2,'Дорога коротша на 12,5%. На ярмарку вміщує ще 2 од. товару.'],
   bench: [0,'Перепочинок на лавці повертає сили.'],
   banya: [0,'Окрема лазня доповнить житлову частину двору.'],
   shrine: [0,'Різьблений хрест додасть три пункти честі.'],
   gate: [3,'Зачинені ворота захищають двір уночі.'],
   kennel: [3,'Тут оселиться пес, який відганятиме звірів.'],
 }
-export function buildCards(s: GameState, tab: number) {
+export const planTab = (id:BuildingId) => descriptions[id][0]
+
+export const sourceLink = (key:Good) =>
+  '<button class="source" data-locate="'+key+'">' + goods[key] + ' · Де взяти →</button>'
+
+export function buildCards(s: GameState, tab: number, pinned?: BuildingId) {
   const rows: { ready: boolean; html: string }[] = []
   const add = (id: string, title: string, image: string, benefit: string) => {
-    const action = siteActions(s,id).find(k => Object.hasOwn(construction,k) || ['clear','till','uproot','chop'].includes(k))
+    const action = pinned === id ? buildings[pinned].phases[s.buildings[pinned]]?.action : siteActions(s,id).find(k => Object.hasOwn(construction,k) || ['clear','till','uproot','chop'].includes(k))
     const reason = action && blocked(s,id,action)
     const cost = action ? getCost(action,s) : {}
     const chips = (Object.keys(cost) as Good[]).map(key => {
       const have = s.stock[key], need = cost[key]!
       return `<span class="resource ${have>=need?'enough':'short'}"><img class="resource-icon" data-art="${itemArt[key]}" alt="${goods[key]}">${goods[key]} ${have}/${need}${have<need?' (−'+(need-have)+')':''}</span>`
     }).join('')
-    rows.push({ready: !!action && !reason, html: `<article class="plan">
+    const links = (Object.keys(cost) as Good[]).filter(key => s.stock[key]<cost[key]!).map(sourceLink).join('')
+    rows.push({ready: !!action && !reason, html: `<article class="plan" data-plan="${id}">
       <button data-site="${id}" class="plan-art"><img data-art="${image}" alt="${title}"></button>
       <div><strong>${title}</strong><p>${benefit}</p>
       ${chips ? '<div class="resources"><small>Маю / Треба</small>'+chips+'</div>' : ''}
       ${action ? `<button data-build="${id}" data-action="${action}" ${reason?'disabled':''}>${actions[action].name} · ${durationText(actions[action].hours)}</button>` : `<button data-site="${id}">Оглянути</button>`}
-      ${reason && (!chips || !reason.startsWith('Бракує')) ? '<small>'+reason+'</small>' : ''}</div></article>` })
+      ${links}${reason && (!chips || !reason.startsWith('Бракує')) ? '<small>'+reason+'</small>' : ''}</div></article>` })
   }
   if (!tab) {
     if (s.camp !== 'packed') add('tent', camps[s.camp].label, camps[s.camp].sprite, 'Під накриттям можна виспатися й зігрітися.')
@@ -62,8 +68,8 @@ export function buildCards(s: GameState, tab: number) {
     if (group !== tab) continue
     const level = s.buildings[id]
     const next = buildings[id].phases[level]
-    if (!level && constructionLock(s,next.action)) continue
-    const phase = next && !constructionLock(s,next.action) ? next : buildings[id].phases[level-1]
+    if (!level && id !== pinned && constructionLock(s,next.action)) continue
+    const phase = next && (id === pinned || !constructionLock(s,next.action)) ? next : buildings[id].phases[level-1]
     add(id,buildings[id].name,phase.sprite,description)
   }
   return '<div class="build-tabs">' + tabs.map((name,i) => `<button data-tab="${i}" aria-pressed="${i===tab}">${name}</button>`).join('') + '</div>' +

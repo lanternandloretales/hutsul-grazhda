@@ -1,3 +1,4 @@
+import { road, travelKit } from './journey'
 import { writeChronicle } from '../core/chronicle'
 import { gain, tier, kitchenTier } from '../entities/mastery'
 import { calendarYear, seasonAt, seasonKey } from '../core/calendar'
@@ -38,7 +39,7 @@ export interface MarketState {
   merchantUntil: number
   harvestSeason: number
   harvests: number
-  trip?: { errand?: Errand; traveler: Traveler; arrivesAt: number; returnsAt: number }
+  trip?: { load?: number; errand?: Errand; traveler: Traveler; arrivesAt: number; returnsAt: number }
 }
 
 export const startingMarket = (): MarketState => ({ merchantSeason: 0, merchantUntil: 0, harvestSeason: 0, harvests: 0 })
@@ -78,7 +79,7 @@ export function updateMarket(state: GameState, notify: (message: string) => void
   } else if (state.hours >= trip.arrivesAt && trip.errand) {
     const good = trip.errand
     delete trip.errand
-    const result = trade(state,'fair',good,good === 'wool' ? 'sell' : 'buy',notify)
+    const result = tradeLot(state,good,good === 'wool' ? 'sell' : 'buy',notify)
     const person = travelers(state).find(p => p.id === trip.traveler)
     const message = (person?.name ?? 'Родина') + ' на ярмарку. ' + result
     notify(message)
@@ -97,7 +98,7 @@ export function travelers(state: GameState): { id: Traveler; name: string }[] {
   return party
 }
 
-export const fairTravelHours = (state: GameState) => seasonAt(state.hours) === 'Зима' ? 48 : 24
+export const fairTravelHours = (state: GameState) => (seasonAt(state.hours) === 'Зима' ? 48 : 24) * travelKit(state).duration
 export const away = (state: GameState, traveler: Traveler) =>
   state.market.trip?.traveler === traveler && state.hours < state.market.trip.returnsAt
 
@@ -108,8 +109,8 @@ export function departForFair(state: GameState, traveler: Traveler, errand?: Err
   if (!person) return 'Цей член родини ще не може вирушити сам.'
   const duration = fairTravelHours(state)
   const minute = Math.round(state.hours * 60)
-  state.market.trip = { traveler, errand: traveler === 'hero' ? undefined : errand, arrivesAt: (minute + duration * 30) / 60, returnsAt: (minute + duration * 60) / 60 }
-  return `${person.name} вирушає на ярмарок. Дорога в обидва боки займе ${duration} год.`
+  state.market.trip = { traveler, load:travelKit(state).load, errand: traveler === 'hero' ? undefined : errand, arrivesAt: (minute + duration * 30) / 60, returnsAt: (minute + duration * 60) / 60 }
+  return `${person.name} вирушає на ярмарок. Дорога в обидва боки займе ${duration} год. ${road(state)}`
 }
 
 const crops: MarketGood[] = ['corn', 'flour', 'potato', 'seed', 'apples', 'hay', 'berries', 'mushrooms']
@@ -148,6 +149,19 @@ export function marketPrice(state: GameState, good: MarketGood, deal: Deal, sour
   const quality = ['lizhnyk','tools','linen','cheese','bread','smokedMeat'].includes(good) ? .05 * kitchenTier(state) : 0
   const selling = priceSteps(price * (base + reputation + quality))
   return (buying === undefined ? selling : Math.min(selling, buying - 1.25)) + steppe
+}
+
+export function tradeLot(state:GameState, good:MarketGood, deal:Deal, notify?: (message:string) => void) {
+  const count = state.market.trip?.load ?? 1
+  const before = state.stock[good]
+  let result
+  for (let i=0; i<count; i++) {
+    const old = state.stock[good]
+    result = trade(state,'fair',good,deal,notify)
+    if (old === state.stock[good]) break
+  }
+  const amount = Math.abs(state.stock[good]-before)
+  return amount ? (deal === 'buy' ? 'Придбано' : 'Продано') + ' — ' + goods[good] + ' × ' + amount : result
 }
 
 export function trade(state: GameState, source: MarketSource, good: MarketGood, deal: Deal, notify?: (text: string) => void) {

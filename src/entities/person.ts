@@ -10,7 +10,7 @@ export interface Order {
   progress: number
   automatic: boolean
   meal?: Meal
-  sleepStart?: { rest: number; warmth: number }
+  sleepStart?: { rest: number; warmth: number; normal?: boolean }
 }
 export interface Person {
   name: string

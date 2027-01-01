@@ -38,6 +38,7 @@ try {
   }
   const guest = loc('[data-guest]')
   const intro = async () => {
+    await click('.world-label[data-converse=elder]')
     await expect(guest).toBeVisible({ timeout: 45000 })
     await expect(guest).toContainText('каркас')
     await expect.poll(() => loc('[data-guest] img[data-art=elder_portrait]').evaluate(img => img.naturalWidth), { timeout: 20000 }).toBeGreaterThan(0)
@@ -67,6 +68,7 @@ try {
     }
   }, key)
   await page.goto(server.resolvedUrls.local[0])
+  await click('[data-begin]')
   await start('Іван')
   await loc('canvas').waitFor()
   await expect(time).toHaveText(/08:0[3-9]/, { timeout: 45000 })
@@ -140,6 +142,14 @@ try {
   await start('Гнат')
   const fresh = await saved()
   assert.equal(fresh.hero.name, 'Гнат')
+  const archived = await page.evaluate(()=>JSON.parse(localStorage.getItem('grazhda.wave1.2')))
+  assert.equal(archived.hero.name,'Іван')
+  await click('[data-goal-toggle]')
+  await expect(loc('.guide')).toHaveClass(/folded/)
+  await click('[data-guide]')
+  await click('[data-skip]')
+  assert.equal((await saved()).firstSteps,31)
+  await expect(loc('.guide')).toBeHidden()
   assert.equal(fresh.speed, 1)
   assert.equal(fresh.hours, 8)
   assert.equal(fresh.honor, 0)
@@ -274,6 +284,7 @@ try {
   await click('[data-close-guest]')
   await running(1)
   await page.reload()
+  await click('[data-continue]')
   await running(1)
   await expect(guest).toBeHidden()
   const visibility = hidden => page.evaluate(hidden => {
